@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -273,13 +273,17 @@ class input_channel_str str = object
   method close () = cur <- 0
 end
 
-class gzip_input (r : Bytesrw.Bytes.Reader.t) = object
+class gzip_input (r : Bytesrw.Bytes.Reader.t) = object (self)
 
   inherit input_channel
 
   val mutable reader = Obj.magic ()
 
-  method input buf pos len =
+  val buffer = Bytes.create (64 * 1024)
+  val mutable next = 0
+  val mutable limit = 0
+
+  method private read_chunk buf pos len =
     let slice = Bytesrw.Bytes.Reader.read (Bytesrw.Bytes.Reader.sub len reader) in
     if slice = Bytesrw.Bytes.Slice.eod then
       raise End_of_file;
@@ -289,13 +293,24 @@ class gzip_input (r : Bytesrw.Bytes.Reader.t) = object
     Bytes.blit bs i buf pos nb;
     nb
 
+  method input dst pos len =
+    (* drain any bytes prefetched by input_char before reading again *)
+    if next = limit || len <= 0 then
+      self#read_chunk dst pos len
+    else begin
+      let n = min len (limit - next) in
+      Bytes.blit buffer next dst pos n;
+      next <- next + n;
+      n
+    end
+
   method input_char () =
-    let slice = Bytesrw.Bytes.Reader.read (Bytesrw.Bytes.Reader.sub 1 reader) in
-    if slice = Bytesrw.Bytes.Slice.eod then
-      raise End_of_file;
-    let bs = Bytesrw.Bytes.Slice.bytes slice in
-    let i = Bytesrw.Bytes.Slice.first slice in
-    let c = Bytes.get bs i in
+    if next = limit then begin
+      limit <- self#read_chunk buffer 0 (Bytes.length buffer);
+      next <- 0
+    end;
+    let c = Bytes.get buffer next in
+    next <- next + 1;
     c
     
   method close () = ()
