@@ -73,6 +73,8 @@ let python_prefix  = "py"
 let verilog_prefix = "v"
 let fortran_prefix = "f"
 
+let generic_prefix = "generic"
+
 
 let parser_tbl = (* PREFIX * NS *)
   [ c_prefix,       c_ns;
@@ -80,6 +82,8 @@ let parser_tbl = (* PREFIX * NS *)
     python_prefix,  python_ns;
     verilog_prefix, verilog_ns;
     fortran_prefix, fortran_ns;
+
+    generic_prefix, generic_ns;
 
     cx_prefix,      cx_ns;
     ccx_prefix,     ccx_ns;

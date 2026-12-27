@@ -233,8 +233,7 @@ let _ =
     ]
 
 (* generic ASTML comparison rules when no site-specific rules are installed *)
-let _ =
-  let name = "generic" in
+let setup_default_conf name ns =
   let file = make_conf_file_name name in
   match
     List.find_opt
@@ -242,7 +241,11 @@ let _ =
       Parser_options.conf_search_paths
   with
   | Some _ -> setup_conf name
-  | None -> Hashtbl.add conf_tbl name (new Conf._c (`Namespace Astml.generic_ns))
+  | None -> Hashtbl.add conf_tbl name (new Conf._c (`Namespace ns))
+
+let _ =
+  setup_default_conf "generic" Astml.generic_ns;
+  setup_default_conf "java" Astml.java_ns (* for test *)
 
 
 (* The parser name is supplied by the input ASTML document.
