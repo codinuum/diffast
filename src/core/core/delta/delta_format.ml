@@ -238,7 +238,7 @@ module IrreversibleFormat = struct
 [%%capture_path
   let patch options tree_factory ?(fail_on_error=true) ?(normalized_delta=false) file doc_root ch =
     [%debug_log "fail_on_error=%B normalized_delta=%B file=%s" fail_on_error normalized_delta file#fullpath];
-    try
+    begin
       let delta = of_doc options tree_factory doc_root in
 
       if normalized_delta then begin
@@ -500,11 +500,11 @@ module IrreversibleFormat = struct
           Xprint.error "failed to unparse. AST (in ASTML) saved in \"%s\"" fname_astml;
           raise exc
         end*)
-
-    with
+    end
+    (*with
     | Invalid_delta err ->
         Xprint.error
-          "[%s:%dL,%dC] invalid delta: %s" err.file err.line err.col err.reason
+          "[%s:%dL,%dC] invalid delta: %s" err.file err.line err.col err.reason*)
 ]
 
 end (* of module Delta.IrreversibleFormat *)
@@ -816,7 +816,7 @@ module ReversibleFormat = struct
       ?(normalized_delta=false)
       file doc_root ch
       =
-    try
+    begin
       let delta =
         let orig = of_doc options tree_factory doc_root in
         if reverse then
@@ -935,10 +935,11 @@ module ReversibleFormat = struct
 
       tree#unparse_ch ~fail_on_error ch
 
-    with
+    end
+    (*with
       Invalid_delta err ->
         Xprint.error
-          "[%s %dL,%dC] invalid delta: %s" err.file err.line err.col err.reason
+          "[%s %dL,%dC] invalid delta: %s" err.file err.line err.col err.reason*)
 ]
 
 end (* of module Delta.ReversibleFormat *)

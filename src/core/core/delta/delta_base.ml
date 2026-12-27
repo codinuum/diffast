@@ -474,9 +474,19 @@ let setup_ns_mgr ns_mgr =
 [%%capture_path
 let parse_file (*options*)_ ns_mgr file =
   try
-    let root = XML.parse_file ~ns:ns_mgr file in
+    let root = XML.parse_file ~ns:ns_mgr ~strict:true file in
     if root#tag = root_tag_ then begin
-      let reversible =
+      let flag name =
+        match root#get_attr name with
+        | exception XML.Attr_not_found _ -> false
+        | "true" -> true
+        | "false" -> false
+        | _ -> invalid_delta root ~file ("invalid boolean attribute: "^name)
+      in
+      let reversible = flag rvs_attr_ in
+      let normalized_delta = flag normd_attr_ in
+
+      (*let reversible =
         try
           bool_of_string (root#get_attr rvs_attr_)
         with
@@ -487,7 +497,8 @@ let parse_file (*options*)_ ns_mgr file =
           bool_of_string (root#get_attr normd_attr_)
         with
           _ -> false
-      in
+      in*)
+
       [%debug_log "reversible=%B normalized_delta=%B" reversible normalized_delta];
       root, reversible, normalized_delta
     end
@@ -506,7 +517,7 @@ let parse_file (*options*)_ ns_mgr file =
 [%%capture_path
 let parse_bundle_file (*options*)_ ns_mgr file =
   try
-    let root = XML.parse_file ~ns:ns_mgr file in
+    let root = XML.parse_file ~ns:ns_mgr ~strict:true file in
     [%debug_log "root: %s" root#to_string];
     if root#tag = bundle_tag_ then begin
       [%debug_log "%d sub nodes found" (List.length root#children)];

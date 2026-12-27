@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2024 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -55,4 +55,6 @@ end
 
 val parse_xchannel : ?ns:ns_manager -> Xchannel.in_channel -> node
 
-val parse_file : ?ns:ns_manager -> string -> node
+(*val parse_file : ?ns:ns_manager -> string -> node*)
+(** With [strict=true], reject XML errors instead of recovering a partial tree. *)
+val parse_file : ?ns:ns_manager -> ?strict:bool -> string -> node

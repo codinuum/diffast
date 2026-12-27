@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -120,7 +120,22 @@ let patch file delta =
         ~fail_on_error:(not options#keep_going_flag) ~reverse:!reverse_flag f delta
     in
 
-    let temp = Filename.temp_file "patchast_" "" in
+    let temp, pch = Filename.open_temp_file "patchast_" "" in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr pch; Sys.remove temp)
+      (fun () ->
+        verbose_msg "temp=%s" temp;
+        dumper (OutChannel.of_pervasives pch);
+        (* A failed patch or flush must not replace the input or -o target. *)
+        close_out pch;
+        match !outfile_opt with
+        | None ->
+            if not options#nobackup_flag then
+              Sys.rename file (file^".orig");
+            Xfile.copy_file temp file
+        | Some path -> Xfile.copy_file temp path);
+
+    (*let temp = Filename.temp_file "patchast_" "" in
 
     verbose_msg "temp=%s" temp;
 
@@ -139,7 +154,7 @@ let patch file delta =
       | Some path -> Xfile.copy_file temp path
     end;
 
-    Sys.remove temp;
+    Sys.remove temp;*)
 
     if options#verbose_flag then begin
       sw#stop;
@@ -188,3 +203,23 @@ let _ =
 (*  | Failure s                         -> Xprint.error "%s" s; exit 1*)
 
 (*  | e -> Xprint.error ~head:"[EXCEPTION]" "%s" (Printexc.to_string e); exit 1*)
+  | Diffast_core.Delta_base.Invalid_delta err ->
+      Xprint.error "[%s:%d:%d] invalid delta: %s" delta err.line err.col err.reason;
+      exit 1
+
+  | Diffast_core.Delta_format.Skip ->
+      Xprint.error "%s: invalid delta: file operation in a single-file patch" delta;
+      exit 1
+
+  | Diffast_misc.XML.Attr_not_found name ->
+      Xprint.error "%s: invalid delta: missing attribute %s" delta name;
+      exit 1
+
+  | Diffast_misc.Path.Invalid_path path ->
+      Xprint.error "%s: invalid delta: invalid path %s" delta path;
+      exit 1
+
+  | Failure msg | Invalid_argument msg | Sys_error msg ->
+      Xprint.error "failed to apply %s: %s" delta msg;
+      exit 1
+

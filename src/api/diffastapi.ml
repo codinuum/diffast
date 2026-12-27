@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -841,12 +841,13 @@ class c options = object (self)
     let ext = file#get_extension in
     let lang = Lang.search options ext in
     let tree_patcher = lang#make_tree_patcher options in
-    try
+    tree_patcher#patch ~fail_on_error ~reverse file delta ch
+    (*try
       tree_patcher#patch ~fail_on_error ~reverse file delta ch
     with
       Delta_base.Invalid_delta err ->
         Xprint.error
-          "[%s %dL,%dC] invalid delta: %s" err.file err.line err.col err.reason
+          "[%s %dL,%dC] invalid delta: %s" err.file err.line err.col err.reason*)
 
   method patch_dir ?(fail_on_error=true) (dir : Storage.file) bundle =
     let _ = dir in
@@ -855,6 +856,15 @@ class c options = object (self)
     let loc_delta_list =
       Delta_base.parse_bundle_file options (new XML.ns_manager) bundle
     in
+
+    List.iter
+      (fun (_, node) ->
+        if node#tag <> Delta_base.root_tag_ &&
+           not (node#tag = "" && String.trim node#data = "")
+        then
+          Delta_base.invalid_delta node ~file:bundle "expected a delta in the bundle")
+      loc_delta_list;
+
     let dir_delta_list = ref [] in
 
     List.iter
@@ -883,7 +893,29 @@ class c options = object (self)
                 tree_patcher#_patch ~fail_on_error ~reverse:false file delta false
               in
 
-              let temp = Filename.temp_file "patchast_" "" in
+              let temp, pch = Filename.open_temp_file "patchast_" "" in
+              let apath = file#fullpath in
+              Fun.protect
+                ~finally:(fun () -> close_out_noerr pch; Sys.remove temp)
+                (fun () ->
+                  try
+                    dumper (OC.of_pervasives pch);
+                    close_out pch;
+                    if not options#nobackup_flag then
+                      Sys.rename apath (apath^".orig");
+                    Xfile.copy_file temp apath
+                  with
+                  | Delta_format.Skip -> ()
+                  | (Delta_base.Invalid_delta _ |
+                    XML.Attr_not_found _ |
+                    Diffast_misc.Path.Invalid_path _) as e -> raise e
+                  | exn ->
+                      Xprint.error "failed to patch \"%s\"" apath;
+                      close_out_noerr pch;
+                      Xfile.copy_file temp (apath^".error");
+                      raise exn)
+
+              (*let temp = Filename.temp_file "patchast_" "" in
 
               let pch = Stdlib.open_out temp in
               let ch = OC.of_pervasives pch in
@@ -907,7 +939,7 @@ class c options = object (self)
                   Xprint.error "failed to patch \"%s\"" apath;
                   OC.close ch;
                   Xfile.copy_file temp (apath^".error");
-                  raise exn
+                  raise exn*)
 
             ) paths
         end

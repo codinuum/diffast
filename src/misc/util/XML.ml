@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2024 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -161,16 +161,24 @@ class ns_manager = object
 end
 
 
-let parse_xchannel ?(ns=new ns_manager) (ch : Xchannel.in_channel) =
+let _parse_xchannel ~strict ~ns (ch : Xchannel.in_channel) =
   let get_char () =
     try
       Some (ch#input_char())
-    with _ -> None
+    with
+    | End_of_file -> None
+    | _ when not strict -> None
   in
   try
+    let source = M.fn get_char in
     let parser =
-      M.fn get_char
-      |> M.parse_xml ~namespace:ns#find
+      if strict then
+        let report location err = failwith (M.Error.to_string ~location err) in
+        M.parse_xml ~context:`Document ~report ~namespace:ns#find source
+      else
+        M.parse_xml ~namespace:ns#find source
+      (*M.fn get_char
+      |> M.parse_xml ~namespace:ns#find*)
     in
     let get_lc () =
       let l, c = M.location parser in
@@ -184,19 +192,33 @@ let parse_xchannel ?(ns=new ns_manager) (ch : Xchannel.in_channel) =
       let lc = get_lc() in
       new node ~name ~attr_list ~children ~lc ()
     in
-    let root_opt =
+
+    let signals = M.signals parser in
+    let root_opt = M.tree ~text ~element signals in
+    (* tree stops at the root's closing tag. Check the rest of the document. *)
+    if strict then M.drain signals;
+
+    (*let root_opt =
       parser
       |> M.signals
       |> M.tree ~text ~element
-    in
+    in*)
+
     match root_opt with
     | Some root -> root
     | None -> null_node
   with
     e -> failwith ("XML.parse_xchannel: "^(Printexc.to_string e))
 
-let parse_file ?(ns=new ns_manager) (fname : string) =
+let parse_xchannel ?(ns=new ns_manager) ch = _parse_xchannel ~strict:false ~ns ch
+
+let parse_file ?(ns=new ns_manager) ?(strict=false) (fname : string) =
   let comp = C.from_filename fname in
   let ch = new Xchannel.in_channel ~comp (Xchannel.Source.of_file fname) in
-  parse_xchannel ~ns ch
+  Fun.protect ~finally:(fun () -> ch#close) (fun () -> _parse_xchannel ~strict ~ns ch)
+
+(*let parse_file ?(ns=new ns_manager) (fname : string) =
+  let comp = C.from_filename fname in
+  let ch = new Xchannel.in_channel ~comp (Xchannel.Source.of_file fname) in
+  parse_xchannel ~ns ch*)
 
