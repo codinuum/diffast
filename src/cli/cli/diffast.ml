@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -45,6 +45,8 @@ let verbose_msg = Xprint.verbose options#verbose_flag
 let show_version_flag = ref false
 let get_cache_dir_only = ref false
 let parseonly_flag = ref false
+(* the dump options also set parseonly_flag, but keep their warning policy. *)
+let fail_on_parse_error = ref false
 let align_fragments_flag = ref false
 
 let filenames = (ref [] : string list ref)
@@ -351,7 +353,8 @@ let speclist =
 
 (* mode *)
    "-searchonly", Arg.Set_string keyword, "\tKEYWORD\tsearch keyword only";
-   "-parseonly",  Arg.Set parseonly_flag, "\tparse only";
+   "-parseonly", Arg.Unit (fun () -> parseonly_flag := true; fail_on_parse_error := true),
+                 "\tparse only (exit 1 on failure)";
    (*"-viewer",     Arg.Unit set_viewer_mode_flags, "\tviewer friendly mode";*)
    "-dist",       Arg.Unit set_dist_mode_flags, "\tdistance computing mode";
 
@@ -470,6 +473,15 @@ let astapi =
 
 let _ =
   if !parseonly_flag || options#dump_origin_flag then begin
+    let failed = ref false in
+    let report ?(head="") f msg =
+      if !fail_on_parse_error then begin
+        failed := true;
+        Xprint.error ~head "%s: %s" f msg
+      end
+      else
+        Xprint.warning ~head "%s" msg
+    in
     begin
       try
 
@@ -507,17 +519,19 @@ let _ =
 	      with
 	      | _ -> !last_version
 	    in
-            let file = Fs.file_of_path options f in
 
-            if file#exists then begin
-
-              if file#is_dir then begin
+            match Fs.file_of_path options f with
+            | exception Xfile.No_such_file_or_directory _ when !fail_on_parse_error ->
+                report f "no such file or directory"
+            | exception Sys_error msg when !fail_on_parse_error -> report f msg
+            | file when not file#exists -> report f (sprintf "not found: %s" file#path)
+            | file when file#is_dir -> begin
                 try
                   astapi#extract_fact_from_dir file#tree
                 with
                   Dirtree_base.To_be_skipped -> ()
               end
-              else begin
+            | file ->
                 let show_info =
                   not (options#dump_src_flag && options#dump_src_out = "")
                 in
@@ -537,15 +551,26 @@ let _ =
                   in
                   ()
                 with
-                | Lang_base.Parse_error(head, msg)  -> Xprint.warning ~head "%s" msg
-                | Xfile.No_such_file_or_directory f -> Xprint.warning "\"%s\": no such file or directory" f
-                | Failure msg                       -> Xprint.warning ~head:"[FAILURE]" "%s" msg
-                | Lang_base.Error msg               -> Xprint.warning "%s" msg
-              end
+                | Lang_base.Parse_error (head, msg) -> report ~head f msg
+                | Xfile.No_such_file_or_directory path ->
+                    report f (sprintf "\"%s\": no such file or directory" path)
 
-            end
-            else
-              Xprint.warning "not found: %s" file#path
+                | Failure msg -> report ~head:"[FAILURE]" f msg
+                | Lang_base.Error msg -> report f msg
+                | (Sys_error msg | Scanf.Scan_failure msg) when !fail_on_parse_error ->
+                    report f msg
+
+                | Xfile.No_extension _ when !fail_on_parse_error -> report f "no file extension"
+                | Diffast_misc.XML.Attr_not_found name when !fail_on_parse_error ->
+                    report f ("missing XML attribute: " ^ name)
+
+                | (Bytesrw.Bytes.Stream.Error _ as e) when !fail_on_parse_error ->
+                    report f (Printexc.to_string e)
+
+                | Cryptokit.Error Cryptokit.Bad_encoding when !fail_on_parse_error ->
+                    report f "invalid encoded data"
+
+                | End_of_file when !fail_on_parse_error -> report f "unexpected end of input"
 
 	  ) filea
       with
@@ -555,7 +580,7 @@ let _ =
       | Lang_base.Error msg               -> Xprint.error "%s" msg; exit 1
 (*      | e                           -> Xprint.error ~head:"[EXCEPTION]" "%s" (Printexc.to_string e); exit 1*)
     end;
-    exit 0
+    exit (if !failed then 1 else 0)
   end
 
 let _ =
