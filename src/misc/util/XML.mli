@@ -56,5 +56,13 @@ end
 val parse_xchannel : ?ns:ns_manager -> Xchannel.in_channel -> node
 
 (*val parse_file : ?ns:ns_manager -> string -> node*)
+
 (** With [strict=true], reject XML errors instead of recovering a partial tree. *)
 val parse_file : ?ns:ns_manager -> ?strict:bool -> string -> node
+
+(** Stop at the first opening tag. The result has no children. The caller
+    retains ownership of the supplied channel. XML errors return [Error]. *)
+val parse_root_xchannel : ?ns:ns_manager -> Xchannel.in_channel -> (node, string) result
+
+(** Like [parse_root_xchannel], closing the file on success or failure. *)
+val parse_root_file : ?ns:ns_manager -> string -> (node, string) result

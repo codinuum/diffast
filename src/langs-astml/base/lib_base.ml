@@ -85,9 +85,16 @@ let build_tree options file =
   let ns_mgr = new XML.ns_manager in
   setup_ns_mgr ns_mgr;
 
+  (* Header lookup intentionally does not validate the body.
+     Do that when building the tree. Do not retry a malformed file as another format. *)
   let doc =
     let path = file#get_local_file in
-    try
+
+    match List.find_opt (fun ext -> Sys.file_exists (path^ext)) comp_ext_list with
+    | Some ext -> XML.parse_file ~ns:ns_mgr ~strict:true (path ^ ext)
+    | None -> Xprint.failure "\"%s\": not found" path
+
+    (*try
       XML.parse_file ~ns:ns_mgr path
     with
       _ ->
@@ -105,7 +112,7 @@ let build_tree options file =
           end
           | [] -> raise Not_found
         in
-        find comp_ext_list
+        find comp_ext_list*)
   in
 
   [%debug_log "parsed"];
@@ -167,6 +174,12 @@ let build_tree options file =
 
 
 type astml_header =
+    { h_parser        : string;
+      h_source        : string;
+      h_source_digest : string;
+    }
+
+(*type astml_header =
     { mutable h_parser        : string;
       mutable h_source        : string;
       mutable h_source_digest : string;
@@ -176,7 +189,7 @@ let make_null_header() =
     { h_parser        = "";
       h_source        = "";
       h_source_digest = "";
-    }
+    }*)
 
 (*exception Got_header of astml_header*)
 exception Header_not_found
@@ -184,7 +197,29 @@ exception Header_not_found
 let get_header astml =
   let ns_mgr = new XML.ns_manager in
   let _ = setup_ns_mgr ns_mgr in
-  let root = XML.parse_file ~ns:ns_mgr astml in
+
+  let root =
+    match XML.parse_root_file ~ns:ns_mgr astml with
+    | Ok root -> root
+    | Error _ -> raise Header_not_found
+  in
+  if root#localname <> Astml.astml_tag then raise Header_not_found;
+  let required name =
+    match root#get_attr name with
+    | exception XML.Attr_not_found _ -> raise Header_not_found
+    | "" -> raise Header_not_found
+    | value -> value
+  in
+  let h = {
+    h_parser = required Label.parser_attr_name_;
+    h_source = required Label.source_attr_name_;
+    h_source_digest = required Label.source_digest_attr_name_;
+  } in
+  [%debug_log "got source digest from the header: source=\"%s\" digest=\"%s\""
+     h.h_source h.h_source_digest];
+  h
+
+  (*let root = XML.parse_file ~ns:ns_mgr astml in
   if root#localname = "astml" then begin
     let h = make_null_header() in
 
@@ -222,7 +257,7 @@ let get_header astml =
       raise Header_not_found
   end
   else
-    raise Header_not_found
+    raise Header_not_found*)
 
 
 module T         = Sourcecode.Tree (Label)
@@ -240,12 +275,26 @@ let file_digest_hex file =
         let h = get_header decompressed in
         decode_digest h.h_source_digest
       with
-        Not_found -> Xprint.failure "\"%s\": malformed ASTML file" file#path
+      | Header_not_found | Not_found -> Xprint.failure "\"%s\": malformed ASTML file" file#path
   in
 
   let ast, comp_flag, comp_ext = check_comp file in
 
-  if comp_flag then begin
+(* comp_flag indicates that check_comp appended a compression extension to the requested path.
+   It is false when a ".ast.gz" file is specified explicitly.
+   In non-CCS mode, read gzip files directly in either case without decompressing the entire file
+   to a temporary file. *)
+   if not comp_flag || (not ccs_mode && comp_ext = Diffast_misc.Compression.gzip#ext) then
+    get_digest_hex ast#get_local_file
+   else
+    let astml = gen_temp_file_path () in
+    Fun.protect
+      ~finally:(fun () -> Sys.remove astml)
+      (fun () ->
+        decomp comp_ext ast astml;
+        get_digest_hex astml)
+
+  (*if comp_flag then begin
     let astml = gen_temp_file_path() in
     decomp comp_ext ast astml;
     let d = get_digest_hex astml in
@@ -259,7 +308,7 @@ let file_digest_hex file =
   end
   else
     let d = get_digest_hex ast#get_local_file in
-    d
+    d*)
 
 (*
 let digest options file =

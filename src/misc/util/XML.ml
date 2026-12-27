@@ -222,3 +222,44 @@ let parse_file ?(ns=new ns_manager) ?(strict=false) (fname : string) =
   let ch = new Xchannel.in_channel ~comp (Xchannel.Source.of_file fname) in
   parse_xchannel ~ns ch*)
 
+(* A successful read validates the opening tag, not the rest of the document. *)
+let parse_root_xchannel ?(ns=new ns_manager) (ch : Xchannel.in_channel) =
+  let exception Invalid_root of string in
+  let eof = ref false in
+  let next () =
+    try
+      Some (ch#input_char ())
+    with
+      End_of_file -> eof := true; None
+  in
+  let report location err =
+    raise (Invalid_root (M.Error.to_string ~location err))
+  in
+  let parser =
+    M.fn next |> M.parse_xml ~context:`Document ~report ~namespace:ns#find
+  in
+  let signals = M.signals parser in
+  let rec scan () =
+    match M.next signals with
+    | Some (`Start_element (name, attr_list)) ->
+        let line, col = M.location parser in
+        (* On EOF inside an attribute list Markup can emit Start_element
+           before reporting the truncated tag. Force the pending error only
+           when the source has already signalled EOF. *)
+        if !eof then M.drain signals;
+        new node ~name ~attr_list ~lc:(line, col - 1) ()
+    | Some _ -> scan ()
+    | None -> raise (Invalid_root "missing root element")
+  in
+  try Ok (scan ()) with Invalid_root msg -> Error msg
+
+let parse_root_file ?ns fname =
+  let comp = C.from_filename fname in
+  (* The gzip reader borrows its input. Close the underlying file even if
+     the parser stops before the end of the compressed stream. *)
+  In_channel.with_open_bin fname
+    (fun ic ->
+      let ch = new Xchannel.in_channel ~comp (Xchannel.Source.of_channel ic) in
+      Fun.protect
+        ~finally:(fun () -> ch#close)
+        (fun () -> parse_root_xchannel ?ns ch))
