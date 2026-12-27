@@ -101,9 +101,45 @@ let of_file (options : #Parser_options.c) parser_name file doc =
 
   let ast_ns = (get_conf parser_name)#ast_ns in
 
+  (* XML attribute order has no meaning. Preserve legacy tokenized labels. *)
+  let generic = not (Hashtbl.mem token_tbl ast_ns) in
+  let label_attrs attrs =
+    let labels = conv_attrs ast_ns attrs in
+    if not generic then
+      labels
+    else begin
+      List.iter
+        (fun ((uri, local), _) ->
+          if
+            uri <> "" &&
+            uri <> ast_ns &&
+            uri <> "http://www.w3.org/2000/xmlns/" &&
+            not (List.mem (uri^local) non_label_attrs_)
+          then
+            Xprint.failure "unexpected ASTML attribute namespace %S for %S" uri local
+        ) attrs;
+      let sorted = List.sort compare labels in
+      let rec check = function
+        | (k, _) :: ((k', _) :: _ as rest) ->
+            if k = k' then Xprint.failure "ambiguous ASTML attribute %S" k;
+            check rest
+        | _ -> ()
+      in
+      check sorted;
+      sorted
+    end
+  in
+
   [%debug_log "file=\"%s\" astns=\"%s\"" file#path ast_ns];
 
   let rec scan_xnode ?(ast_ns="") xnode =
+    if
+      generic &&
+      xnode#tag <> xnode#localname &&
+      xnode#tag <> ast_ns^xnode#localname
+    then
+      Xprint.failure "unexpected ASTML element %S for namespace %S" xnode#tag ast_ns;
+
     if xnode#localname = comment_tag || xnode#localname = ignored_tag then begin
       let v = xnode#get_attr location_attr_name_ in
       let l = conv_loc v in
@@ -121,7 +157,7 @@ let of_file (options : #Parser_options.c) parser_name file doc =
     let nd =
       mknode options
         { elem_name   = xnode#localname;
-          elem_attrs  = conv_attrs ast_ns xnode#raw_attr_list;
+          elem_attrs  = label_attrs xnode#raw_attr_list;
           elem_parser = parser_name;
           elem_ast_ns = ast_ns;
         }
@@ -145,7 +181,7 @@ let of_file (options : #Parser_options.c) parser_name file doc =
         let hash = (new c options nd false)#digest in
         mknode options
           { elem_name   = "HugeArray";
-            elem_attrs  = ("hash",Xhash.to_hex hash)::(conv_attrs ast_ns xnode#raw_attr_list);
+            elem_attrs  = ("hash",Xhash.to_hex hash)::(label_attrs xnode#raw_attr_list);
             elem_parser = parser_name;
             elem_ast_ns = ast_ns;
           } []

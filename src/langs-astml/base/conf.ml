@@ -56,6 +56,29 @@ let name_attr                    = "name"
 let ast_ns_attr                  = "astns"
 
 
+(* A local output prefix for a language outside the built-in registry.
+   Keep the ASTML and tree metadata prefixes reserved. *)
+let check_prefix ns p =
+  let initial = function
+    | 'A'..'Z' | 'a'..'z' | '_' -> true
+    | _ -> false
+  in
+  let valid = function
+    | '0'..'9' | '-' | '.' -> true
+    | c -> initial c
+  in
+  if
+    p = "" ||
+    not (initial p.[0]) ||
+    not (String.for_all valid p) ||
+    String.starts_with ~prefix:"xml" (String.lowercase_ascii p) ||
+    p = Astml.default_prefix ||
+    p = Diffast_misc.Otree.cca_prefix ||
+    List.exists (fun (q, uri) -> q = p && uri <> ns) Astml.parser_tbl
+  then
+    Xprint.failure "invalid or reserved ASTML prefix %S" p;
+  p
+
 let escape s = s
 
 let attrs_to_string =
@@ -83,8 +106,10 @@ class _c source = object (self)
     | Some doc -> doc
 
   val mutable ast_ns = "unknown"
-  val mutable prefix = "unknown"
   method ast_ns = ast_ns
+
+  val mutable prefix = "unknown"
+  method prefix = prefix
 
   val mutable collapse_targets = [] (* TAG_NAME_PAT * ATTRS *)
   method collapse_targets = collapse_targets
@@ -126,16 +151,37 @@ class _c source = object (self)
 
   method parse =
     match source with
-    | `Namespace ns -> ast_ns <- ns
+    | `Namespace ns -> ast_ns <- ns; prefix <- Astml.get_prefix_by_ns ns
     | `File path -> self#parse_file path
 
   method private parse_file conf_file =
     [%debug_log "reading \"%s\"..." conf_file];
 
     try
-      let root = XML.parse_file conf_file in
+      let root = XML.parse_file ~strict:true conf_file in
       doc <- Some root;
-      begin
+
+      ast_ns <- (
+        try root#get_attr ast_ns_attr with
+        | XML.Attr_not_found _ -> Xprint.failure "%s: missing astns" conf_file
+       );
+      if
+        ast_ns = "" ||
+        ast_ns = Astml.ast_ns ||
+        ast_ns = Diffast_misc.Otree.cca_ns ||
+        String.exists (fun c -> c <= ' ') ast_ns
+      then
+        Xprint.failure "%s: invalid or reserved astns %S" conf_file ast_ns;
+      prefix <- (
+        try check_prefix ast_ns (root#get_attr "prefix") with
+        | XML.Attr_not_found _ ->
+            try Astml.get_prefix_by_ns ast_ns with
+            | Not_found ->
+                Xprint.failure "%s: prefix required for astns %S" conf_file ast_ns
+       );
+      [%debug_log "ast namespace=%S prefix=%S" ast_ns prefix]
+
+      (*begin
         try
           let a = root#get_attr ast_ns_attr in
           ast_ns <- a
@@ -147,7 +193,7 @@ class _c source = object (self)
         prefix <- Astml.get_prefix_by_ns ast_ns;
         [%debug_log "prefix=\"%s\"" prefix]
       with
-      | Not_found -> Xprint.failure "Astml.Conf.c#parse: prefix for \"%s\" not found" ast_ns
+      | Not_found -> Xprint.failure "Astml.Conf.c#parse: prefix for \"%s\" not found" ast_ns*)
     with
     | Failure msg -> Xprint.error "%s" msg; exit 1
     | e -> Xprint.error "%s" (Printexc.to_string e); exit 1

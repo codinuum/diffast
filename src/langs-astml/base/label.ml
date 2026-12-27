@@ -244,11 +244,39 @@ let _ =
   | Some _ -> setup_conf name
   | None -> Hashtbl.add conf_tbl name (new Conf._c (`Namespace Astml.generic_ns))
 
+
+(* The parser name is supplied by the input ASTML document.
+   Reject path components to prevent directory traversal when
+   looking up <parser>.conf.xml. *)
 let get_conf parser_name =
-  try
+  match Hashtbl.find_opt conf_tbl parser_name with
+  | Some conf -> conf
+  | None -> begin
+      let valid = function
+        | 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' | '-' | '.' -> true
+        | _ -> false
+      in
+      if
+        parser_name = "" ||
+        parser_name.[0] = '.' ||
+         not (String.for_all valid parser_name)
+      then
+        Xprint.failure "invalid ASTML parser name %S" parser_name;
+      let file = make_conf_file_name parser_name in
+      let path =
+        try
+          Parser_options.search_conf_file file
+        with
+          Not_found -> Xprint.failure "ASTML configuration %S not found" file
+      in
+      let conf = new Conf.c path in
+      Hashtbl.add conf_tbl parser_name conf;
+      conf
+  end
+  (*try
     Hashtbl.find conf_tbl parser_name
   with
-  | Not_found -> Xprint.failure "conf for parser \"%s\" not setup yet" parser_name
+  | Not_found -> Xprint.failure "conf for parser \"%s\" not setup yet" parser_name*)
 
 (***********************************)
 
@@ -649,13 +677,28 @@ let encode_elem elem =
 *)
 
 let encode { elem_name=elem; elem_attrs=attrs; elem_parser=_; elem_ast_ns=ast_ns; } =
-  let tbl = Hashtbl.find token_tbl ast_ns in
-  let e = token tbl elem in
-  let a = encode_attrs attrs in
-  if a = "" then
-    e
-  else
-    e^sep3^a
+  match Hashtbl.find_opt token_tbl ast_ns with
+  | Some tbl -> begin
+      let e = token tbl elem in
+      let a = encode_attrs attrs in
+      if a = "" then e else e^sep3^a
+  end
+  | None -> begin
+      (* For namespaces without a predefined token table, use
+         length-prefixed encoding to avoid collisions when attribute
+         values contain separator characters. *)
+      let b = Buffer.create 64 in
+      let field s =
+        Buffer.add_string b (string_of_int (String.length s));
+        Buffer.add_char b ':';
+        Buffer.add_string b s
+      in
+      Buffer.add_string b "##";
+      field ast_ns;
+      field elem;
+      List.iter (fun (k, v) -> field k; field v) attrs;
+      Buffer.contents b
+  end
   (*try
     let e = Hashtbl.find tbl elem in
     let a = encode_attrs attrs in
@@ -665,7 +708,6 @@ let encode { elem_name=elem; elem_attrs=attrs; elem_parser=_; elem_ast_ns=ast_ns
       e^sep3^a
   with
     Not_found ->[%error_log "elem not found: \"%s\"" elem]; exit 1*)
-
 
 
 let to_char (*lab*)_ = '0' (* to be implemented *)
@@ -689,10 +731,29 @@ let to_tag ?(strip=false) lab =
   ignore strip;
   lab.elem_name, lab.elem_attrs
 
+(* Markup has already decoded attribute values. XML.encode_string also
+   applies OCaml string escaping, which would change UTF-8 during re-export. *)
+let xml_attr s =
+  let b = Buffer.create (String.length s) in
+  String.iter (function
+    | '&' -> Buffer.add_string b "&amp;"
+    | '<' -> Buffer.add_string b "&lt;"
+    | '>' -> Buffer.add_string b "&gt;"
+    | '\'' -> Buffer.add_string b "&apos;"
+    | '"' -> Buffer.add_string b "&quot;"
+    | '\n' -> Buffer.add_string b "&#10;"
+    | '\r' -> Buffer.add_string b "&#13;"
+    | '\t' -> Buffer.add_string b "&#9;"
+    | c -> Buffer.add_char b c) s;
+  Buffer.contents b
+
 let to_elem_data ?(strip=false) ?(afilt=fun _ -> true) loc lab = (* elem name * (string * string) list * content *)
+  let escape =
+    if Hashtbl.mem token_tbl lab.elem_ast_ns then XML.encode_string else xml_attr
+  in
   let __attrs =
     List.filter_map
-      (fun (k, v) -> if afilt k then Some (k, XML.encode_string v) else None)
+      (fun (k, v) -> if afilt k then Some (k, escape v) else None)
       lab.elem_attrs
   in
   let _attrs =
@@ -704,13 +765,13 @@ let to_elem_data ?(strip=false) ?(afilt=fun _ -> true) loc lab = (* elem name * 
   let ns = lab.elem_ast_ns in
   let prefix =
     if ns <> "" then
-      Astml.get_prefix_by_ns ns
+      (get_conf lab.elem_parser)#prefix
     else
       ""
   in
   let attrs =
     if ns <> "" then
-      ("xmlns:"^prefix, ns)::_attrs
+      ("xmlns:"^prefix, xml_attr ns)::_attrs
     else
       _attrs
   in
