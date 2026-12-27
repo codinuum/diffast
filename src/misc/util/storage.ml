@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -217,7 +217,7 @@ class file ?(digest_opt=None) ?(ignore_case=false) (obj : obj_t) (_path : string
 
   method get_extension   =
     match extra_ext with
-    | None -> Xfile.get_extension path
+    | None -> Xfile.get_source_extension path
     | Some x -> x
 
   method get_entry =

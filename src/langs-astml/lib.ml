@@ -43,7 +43,7 @@ let _ =
 
 (* for external parsers *)
 
-let _ =
+(*let _ =
   Lang.register_external Sastml.parser_name Sastml.xparser_name_ccx
     (fun subname name ->
       new Lang.c
@@ -56,4 +56,4 @@ let _ =
         ~node_filter:FactCCX.node_filter
         ~node_pair_filter:FactCCX.node_pair_filter
         name
-    )
+    )*)

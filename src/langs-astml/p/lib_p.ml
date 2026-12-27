@@ -28,7 +28,7 @@ let _ =
 
 (* for external parsers *)
 
-let _ =
+(*let _ =
   Lang_base.register_external Sastml.parser_name Sastml.xparser_name_ccx
     (fun subname name ->
       new Lang_base.c
@@ -38,4 +38,4 @@ let _ =
         ~extract_fact:FactCCX.extract
         ~node_filter:FactCCX.node_filter
         name
-    )
+    )*)

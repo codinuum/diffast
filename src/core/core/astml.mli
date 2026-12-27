@@ -37,6 +37,7 @@ val java_ns : string
 val python_ns : string
 val verilog_ns : string
 val fortran_ns : string
+val generic_ns : string
 val default_prefix : string
 val c_prefix : string
 val cx_prefix : string

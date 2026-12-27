@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -38,10 +38,11 @@ let extensions = Astml.extensions
 
 let _ = Lang_base.register_spec parser_name extensions
 
-let xparser_name_ccx = "ccx"
+(*let xparser_name_ccx = "ccx"*)
 
-let external_parser_specs = [ xparser_name_ccx, [".c"; ".cpp"; ".cc"; ".h"; ".hh"; ".hpp"];
-                            ]
+let external_parser_specs = [
+  (*xparser_name_ccx, [".c"; ".cpp"; ".cc"; ".h"; ".hh"; ".hpp"];*)
+]
 
 let _ =
   Lang_base.register_external_specs parser_name external_parser_specs

@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -53,6 +53,9 @@ let root_tag_ = mktag_ "delta"
 let old_tag  = mktag "old"
 let new_tag  = mktag "new"
 let text_tag = mktag "text"
+
+let old_tag_  = mktag_ "old"
+let new_tag_  = mktag_ "new"
 
 let del_tag  = mktag "delete"
 let ins_tag  = mktag "insert"
@@ -433,13 +436,13 @@ let key_opt_to_attr a key_opt =
   | None -> []
 
 let is_edit_tag tag =
-  tag = del_tag ||
-  tag = ins_tag ||
-  tag = mov_tag ||
-  tag = chg_tag ||
-  tag = achg_tag ||
-  tag = adel_tag ||
-  tag = ains_tag
+  tag = del_tag_ ||
+  tag = ins_tag_ ||
+  tag = mov_tag_ ||
+  tag = chg_tag_ ||
+  tag = achg_tag_ ||
+  tag = adel_tag_ ||
+  tag = ains_tag_
 
 
 type err = { reason : string;

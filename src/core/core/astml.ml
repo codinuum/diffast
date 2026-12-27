@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2023 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -48,6 +48,7 @@ let default_ns = "http://codinuum.com/ontologies/2012/10/"
 let default_ns2 = "http://codinuum.com/ontologies/2013/05/"
 let default_ns3 = "http://codinuum.com/ontologies/2013/12/"
 let default_ns4 = "http://codinuum.com/ontologies/2019/02/"
+let default_ns5 = "http://codinuum.com/ontologies/2026/12/"
 
 let ast_ns = default_ns^"source-code-entity#"
 
@@ -59,6 +60,8 @@ let java_ns    = default_ns^"java-entity#"
 let python_ns  = default_ns^"python-entity#"
 let verilog_ns = default_ns^"verilog-entity#"
 let fortran_ns = default_ns2^"fortran-entity#"
+
+let generic_ns = default_ns5^"generic-entity#"
 
 let default_prefix = "a"
 let c_prefix       = "c"

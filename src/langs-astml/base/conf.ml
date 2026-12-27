@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -74,7 +74,7 @@ exception Not_parsed
 
 
 [%%capture_path
-class c conf_file = object (self)
+class _c source = object (self)
 
   val mutable doc = None
   method get_doc =
@@ -125,6 +125,11 @@ class c conf_file = object (self)
 
 
   method parse =
+    match source with
+    | `Namespace ns -> ast_ns <- ns
+    | `File path -> self#parse_file path
+
+  method private parse_file conf_file =
     [%debug_log "reading \"%s\"..." conf_file];
 
     try
@@ -293,18 +298,23 @@ class c conf_file = object (self)
 
   initializer
     self#parse;
-    self#set_collapse_targets;
-    self#set_forced_to_be_collapsible;
-    self#set_relabel_allowed_table;
-    self#set_relabel_disallowed_table;
-    self#set_anonymize2_rules;
-    self#set_anonymize3_rules;
-    self#set_to_be_notified;
-    self#set_boundary_nodes;
-    self#set_partition_nodes;
-    self#set_sequence_nodes;
-    self#set_ntuple_nodes;
-    self#set_cannot_be_keyroot;
+    match source with
+    | `Namespace _ -> ()
+    | `File _ ->
+        self#set_collapse_targets;
+        self#set_forced_to_be_collapsible;
+        self#set_relabel_allowed_table;
+        self#set_relabel_disallowed_table;
+        self#set_anonymize2_rules;
+        self#set_anonymize3_rules;
+        self#set_to_be_notified;
+        self#set_boundary_nodes;
+        self#set_partition_nodes;
+        self#set_sequence_nodes;
+        self#set_ntuple_nodes;
+        self#set_cannot_be_keyroot;
 
-end (* of class Conf.c *)
+end (* of class Conf._c *)
 ]
+
+class c conf_file = _c (`File conf_file)

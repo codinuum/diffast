@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -38,7 +38,19 @@ let frommacro_attr_name = Astml.frommacro_attr_name
 
 let is_initializer_list_attr_name = Astml.is_initializer_list_attr_name
 
-let gid_attr_name       = Astml.add_prefix Otree.cca_prefix Otree.gid_attr_name
+let gid_attr_name = Astml.add_prefix Otree.cca_prefix Otree.gid_attr_name
+
+(* As in Delta_base, names ending in _ are XML.node lookup keys.
+   The serializer continues to use the prefixed constants above. *)
+let ast_attr_ local = Astml.ast_ns ^ local
+let parser_attr_name_ = ast_attr_ Astml.local_parser_attr_name
+let source_attr_name_ = ast_attr_ Astml.local_source_attr_name
+let source_digest_attr_name_ = ast_attr_ Astml.local_source_digest_attr_name
+let location_attr_name_ = ast_attr_ "loc"
+let frommacro_attr_name_ = ast_attr_ "frommacro"
+let is_initializer_list_attr_name_ = ast_attr_ "is_initializer_list"
+let gid_attr_name_ = Otree.cca_ns^Otree.gid_attr_name
+let apath_attr_name_ = Otree.cca_ns^"apath"
 
 let make_conf_file_name parser_name = parser_name^".conf.xml"
 
@@ -56,6 +68,17 @@ let non_label_attrs =
     parser_attr_name;
     Astml.source_attr_name;
     Astml.source_digest_attr_name;
+  ]
+
+let non_label_attrs_ =
+  [ location_attr_name_;
+    frommacro_attr_name_;
+    is_initializer_list_attr_name_;
+    gid_attr_name_;
+    apath_attr_name_;
+    parser_attr_name_;
+    source_attr_name_;
+    source_digest_attr_name_
   ]
 
 let is_non_label_attr attr =
@@ -201,15 +224,25 @@ let _ =
 (*
       "c";
       "cx";
-*)
       "ccx";
-(*
       "java";
       "python";
       "verilog";
       "fortran";
 *)
     ]
+
+(* generic ASTML comparison rules when no site-specific rules are installed *)
+let _ =
+  let name = "generic" in
+  let file = make_conf_file_name name in
+  match
+    List.find_opt
+      (fun dir -> Sys.file_exists (Filename.concat dir file))
+      Parser_options.conf_search_paths
+  with
+  | Some _ -> setup_conf name
+  | None -> Hashtbl.add conf_tbl name (new Conf._c (`Namespace Astml.generic_ns))
 
 let get_conf parser_name =
   try
@@ -546,17 +579,26 @@ let attr_name_tbl =
 let ignored_attr (name, (*v*)_) =
   is_non_label_attr name
 
+(* Predefined codes for element and attribute names never start
+   with '#'. Use this prefix to distinguish unregistered names
+   from predefined codes. *)
+let token table name =
+  match Hashtbl.find_opt table name with
+  | Some code -> code
+  | None -> "#"^name
+
 let encode_attr (name, value) =
-    let v, sep =
-      if (String.length value) > string_len_threshold then
-	Digest.to_hex (Digest.string value), sep1
-      else
-	value, sep2
-    in
-    try
-      (Hashtbl.find attr_name_tbl (remove_prefix name))^sep^v
-    with
-      Not_found -> [%error_log "attr_name not found: \"%s\"" name]; exit 1
+  let v, sep =
+    if (String.length value) > string_len_threshold then
+      Digest.to_hex (Digest.string value), sep1
+    else
+      value, sep2
+  in
+  token attr_name_tbl (remove_prefix name)^sep^v
+  (*try
+    (Hashtbl.find attr_name_tbl (remove_prefix name))^sep^v
+  with
+    Not_found -> [%error_log "attr_name not found: \"%s\"" name]; exit 1*)
 
 let encode_attrs alist =
   let filtered = List.filter (fun a -> not (ignored_attr a)) alist in
@@ -608,7 +650,13 @@ let encode_elem elem =
 
 let encode { elem_name=elem; elem_attrs=attrs; elem_parser=_; elem_ast_ns=ast_ns; } =
   let tbl = Hashtbl.find token_tbl ast_ns in
-  try
+  let e = token tbl elem in
+  let a = encode_attrs attrs in
+  if a = "" then
+    e
+  else
+    e^sep3^a
+  (*try
     let e = Hashtbl.find tbl elem in
     let a = encode_attrs attrs in
     if a = "" then
@@ -616,7 +664,7 @@ let encode { elem_name=elem; elem_attrs=attrs; elem_parser=_; elem_ast_ns=ast_ns
     else
       e^sep3^a
   with
-    Not_found ->[%error_log "elem not found: \"%s\"" elem]; exit 1
+    Not_found ->[%error_log "elem not found: \"%s\"" elem]; exit 1*)
 
 
 

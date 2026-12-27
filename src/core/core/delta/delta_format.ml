@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -763,8 +763,8 @@ module ReversibleFormat = struct
         let children = xnode#children in
         match children with
         | [o; n] ->
-            Dchange(path1, paths1, extract old_tag o,
-                    path2, paths2, extract new_tag n)
+            Dchange(path1, paths1, extract old_tag_ o,
+                    path2, paths2, extract new_tag_ n)
         | _ ->
             invalid_delta xnode "invalid change element"
 

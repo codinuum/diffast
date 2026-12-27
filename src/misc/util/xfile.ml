@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -284,6 +284,14 @@ let get_extension fname =
   with
     Invalid_argument _ ->
       raise (No_extension fname)
+
+(* language dispatch uses the registered compound extension.
+   compression detection still uses get_extension to see the final ".gz". *)
+let get_source_extension fname =
+  if Filename.check_suffix fname ".ast.gz" then
+    ".ast.gz"
+  else
+    get_extension fname
 
 let has_extension fname =
   try

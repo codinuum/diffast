@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -147,9 +147,9 @@ let build_tree options file =
 
   let parser_name =
     try
-      doc#get_attr Label.parser_attr_name
+      doc#get_attr Label.parser_attr_name_
     with
-    | Not_found ->
+    | XML.Attr_not_found _ ->
         Xprint.failure "\"%s\" does not have %s attribute in root node"
           file#path Astml.parser_attr_name
   in
@@ -187,7 +187,18 @@ let get_header astml =
   let root = XML.parse_file ~ns:ns_mgr astml in
   if root#localname = "astml" then begin
     let h = make_null_header() in
-    List.iter
+
+    let required name =
+      try
+        root#get_attr name
+      with
+        XML.Attr_not_found _ -> raise Header_not_found
+    in
+    h.h_parser <- required Label.parser_attr_name_;
+    h.h_source <- required Label.source_attr_name_;
+    h.h_source_digest <- required Label.source_digest_attr_name_;
+
+    (*List.iter
       (fun ((p, la), v) ->
         if ns_mgr#find p = Some (Astml.ast_ns) then
           if la = Astml.local_parser_attr_name then
@@ -200,7 +211,8 @@ let get_header astml =
             raise Header_not_found
         else
           raise Header_not_found
-      ) root#raw_attr_list;
+      ) root#raw_attr_list;*)
+
     if h.h_parser <> "" && h.h_source <> "" && h.h_source_digest <> "" then begin
       [%debug_log       "got source digest from the header: source=\"%s\" digest=\"%s\""
          h.h_source h.h_source_digest];
