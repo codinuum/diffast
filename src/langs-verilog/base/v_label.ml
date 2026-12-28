@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -13,7 +13,7 @@
    See the License for the specific language governing permissions and
    limitations under the License.
 *)
-(* verilog/label.ml *)
+(* v_label.ml *)
 
 module Loc = Diffast_misc.Loc
 module Astml = Diffast_core.Astml
@@ -1860,6 +1860,20 @@ let get_name ?(strip=false) lab =
     | CoverageOption(id1, id2)
     | BinsExpression(id1, id2)
         -> id1^"."^id2
+
+    | NetDeclaration ids
+    | LocalParameterDeclaration ids
+    | ParameterDeclaration ids
+    | GenvarDeclaration ids
+    | ModportDeclaration ids
+    | NetDeclAssignments ids
+    | ParamAssignments ids
+      -> begin
+        if ids = [] then
+	  raise Not_found
+        else
+          String.concat ";" ids
+      end
 
     | _ -> raise Not_found
   in
