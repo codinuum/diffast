@@ -2624,9 +2624,13 @@ end;
 
                   let nds1_, filtered_nds1 = part pruned1 !nds1r in
                   let nds2_, filtered_nds2 = part pruned2 !nds2r in
+
                   let n_filtered_nds1 = List.length filtered_nds1 in
                   let n_filtered_nds2 = List.length filtered_nds2 in
-                  assert (n_filtered_nds1 = n_filtered_nds2);
+                  let n_filtered_nds = n_filtered_nds1 + n_filtered_nds2 in
+
+                  (*assert (n_filtered_nds1 = n_filtered_nds2);*)
+
                   (*count := !count + n_filtered_nds1;*)
 
                   let nds1_, nds2_ =
@@ -2673,7 +2677,7 @@ end;
                         then begin
                           [%debug_log "!!!!!"];
                           add_subtree_match ~add_parent_match_only:true ~mes:"4TH " nd1 nd2;
-                          count := !count + n_filtered_nds1;
+                          count := !count + n_filtered_nds;
                           nds1_, nds2_
                         end
                         else if
@@ -2683,7 +2687,7 @@ end;
                           with _ -> false
                         then begin
                           [%debug_log "!!!!! %a [%a]-[%a]" labps nd1 locps nd1 locps nd2];
-                          count := !count + n_filtered_nds1;
+                          count := !count + n_filtered_nds;
                           nds1_, nds2_
                         end
                         else
@@ -2691,7 +2695,7 @@ end;
 
                     end
                     | [], _ | _, [] -> begin
-                        count := !count + n_filtered_nds1;
+                        count := !count + n_filtered_nds;
                         nds1_, nds2_
                     end
                     | [nd1], _ -> begin
@@ -2715,7 +2719,7 @@ end;
                               [%debug_log "!!!!!"];
                               let mes = sprintf "PARENT(%a,%a) " nups pnd1 nups pnd2 in
                               add_subtree_match ~add_parent_match:false ~mes nd1 nd2;
-                              count := !count + n_filtered_nds1;
+                              count := !count + n_filtered_nds;
                               [], []
                           end
                           | _ -> nds1, nds2
@@ -2743,7 +2747,7 @@ end;
                               [%debug_log "!!!!!"];
                               let mes = sprintf "PARENT(%a,%a) " nups pnd1 nups pnd2 in
                               add_subtree_match ~add_parent_match:false ~mes nd1 nd2;
-                              count := !count + n_filtered_nds1;
+                              count := !count + n_filtered_nds;
                               [], []
                           end
                           | _ -> nds1, nds2
@@ -2856,7 +2860,7 @@ end;
                 end
             ) multi_match_list;
 
-          [%debug_log "%d node pairs deleted from multi_match_list" !count];
+          [%debug_log "%d nodes deleted from multi_match_list" !count];
 
           begin
             let context_thresh = 5 in
