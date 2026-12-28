@@ -700,6 +700,8 @@ let _get_name = function
       | _ -> raise Not_found
     end
 
+  | TypeDeclarationStmt ns -> String.concat ";" ns
+
   | _ -> raise Not_found
 
 let _get_name_opt = function

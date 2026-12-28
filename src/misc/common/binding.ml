@@ -161,6 +161,10 @@ let get_uid = function
   | Use(_, Some (u, _)) -> u
   | _ -> raise Not_found
 
+let has_uid = function
+  | Use(_, Some (_, _)) -> true
+  | _ -> false
+
 let incr_use = function
   | Def(_, use, _) -> begin
       match !use with

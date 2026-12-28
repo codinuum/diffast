@@ -3086,28 +3086,34 @@ let rectify_renames_d
         [%debug_log "non_rename_def_plausible_flag=%B" non_rename_def_plausible_flag];
         let chk_def1 n1 n2 =
           let b =
-            is_use n1 && is_use n2 &&
-            let d1 = get_def_node cenv#tree1 n1 in
             try
-              let d1' = nmapping#find d1 in
-              Misc.is_cross_scope nmapping d1 d1' &&
-              not (Misc.is_scope_compatible nmapping d1 d1')
+              is_use n1 && is_use n2 &&
+              let d1 = get_def_node cenv#tree1 n1 in
+              try
+                let d1' = nmapping#find d1 in
+                Misc.is_cross_scope nmapping d1 d1' &&
+                not (Misc.is_scope_compatible nmapping d1 d1')
+              with
+                Not_found -> is_local_def d1
             with
-              Not_found -> is_local_def d1
+              Not_found -> false
           in
           [%debug_log "%a-%a --> %B" nups n1 nups n2 b];
           b
         in
         let chk_def2 n1 n2 =
           let b =
-            is_use n1 && is_use n2 &&
-            let d2 = get_def_node cenv#tree2 n2 in
             try
-              let d2' = nmapping#inv_find d2 in
-              Misc.is_cross_scope nmapping d2' d2 &&
-              not (Misc.is_scope_compatible nmapping d2' d2)
+              is_use n1 && is_use n2 &&
+              let d2 = get_def_node cenv#tree2 n2 in
+              try
+                let d2' = nmapping#inv_find d2 in
+                Misc.is_cross_scope nmapping d2' d2 &&
+                not (Misc.is_scope_compatible nmapping d2' d2)
+              with
+                Not_found -> is_local_def d2
             with
-              Not_found -> is_local_def d2
+              Not_found -> false
           in
           [%debug_log "%a-%a --> %B" nups n1 nups n2 b];
           b

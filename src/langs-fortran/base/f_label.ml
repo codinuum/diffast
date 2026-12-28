@@ -2206,8 +2206,7 @@ let to_char (*lab*)_ = '0'
 
 let has_names lab =
   try
-    ignore (get_names lab);
-    true
+    get_names lab <> []
   with
     Not_found -> false
 
