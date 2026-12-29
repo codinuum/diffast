@@ -1,6 +1,6 @@
 (*
    Copyright 2012-2023 Codinuum Software Lab <https://codinuum.com>
-   Copyright 2020-2025 Chiba Institute of Technology
+   Copyright 2020-2026 Chiba Institute of Technology
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
