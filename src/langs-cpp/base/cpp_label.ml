@@ -1906,7 +1906,44 @@ let is_named_orig lab =
   | _ -> is_named lab
 
 
-let to_elem_data = Astml.to_elem_data lang_prefix to_tag
+(* Both ASTML and delta writers expect attribute values ready for XML.
+   Preserve the legacy String.escaped representation of literals and names.
+   Escape XML whitespace as references to avoid attribute normalization. *)
+let escape_attr s =
+  let b = Buffer.create (String.length s) in
+  String.iter (function
+    | '&' -> Buffer.add_string b "&amp;"
+    | '<' -> Buffer.add_string b "&lt;"
+    | '>' -> Buffer.add_string b "&gt;"
+    | '"' -> Buffer.add_string b "&quot;"
+    | '\'' -> Buffer.add_string b "&apos;"
+    | '\t' -> Buffer.add_string b "&#9;"
+    | '\n' -> Buffer.add_string b "&#10;"
+    | '\r' -> Buffer.add_string b "&#13;"
+    | c -> Buffer.add_char b c
+  ) s;
+  Buffer.contents b
+
+let xml_tag ?strip lab =
+  let tag, attrs = to_tag ?strip lab in
+  match lab with
+  | AliasDeclaration _ | FunctionDefinition _ | NestedFunctionDefinition _
+  | FunctionBody _ | FunctionTryBlock _ | NestedNameSpecifierIdent _
+  | IntegerLiteral _ | FloatingLiteral _ | CharacterLiteral _ | StringLiteral _ ->
+      (* Label.to_tag has already called XML.encode_string. *)
+      tag, attrs
+  | _ ->
+      let attrs = List.map (fun (k, v) -> k, escape_attr v) attrs in
+      let attrs =
+        match lab with
+        | FunctionLikeMacro (FunctionLike m) when m.fm_param_occur_count <> [] ->
+            ("param_occurrences",
+             String.concat "," (List.map string_of_int m.fm_param_occur_count)) :: attrs
+        | _ -> attrs
+      in
+      tag, attrs
+
+let to_elem_data = Astml.to_elem_data lang_prefix xml_tag
 
 
 
@@ -2432,13 +2469,15 @@ let of_elem_data =
 
   let comma_pat = Str.regexp_string "," in
   let find_macro_kind attrs =
-    match attrs with
-    | [] -> ObjectLike
-    | _ -> begin
-        let params = Str.split comma_pat (find_attr attrs "params") in
-        let va_args = find_attr attrs "va_args" in
-        make_func_like params va_args
-    end
+    match List.assoc_opt "params" attrs with
+    | None -> ObjectLike
+    | Some s ->
+        let fm_params = Str.split comma_pat s in
+        let fm_va = find_attr attrs "va_args" in
+        let fm_param_occur_count =
+          List.map int_of_string (Str.split comma_pat (find_attr attrs "param_occurrences"))
+        in
+        FunctionLike { fm_params; fm_va; fm_param_occur_count }
   in
 
   let find_pack attrs  = bool_of_string (find_attr ~default:"false" attrs "pack") in
@@ -2458,6 +2497,14 @@ let of_elem_data =
     "EMPTY",               (fun _ -> EMPTY);
     "AMBIGUOUS_CONSTRUCT", (fun _ -> AMBIGUOUS_CONSTRUCT);
     "PARTIAL_CONSTRUCT",   (fun _ -> PARTIAL_CONSTRUCT);
+    "EXPRS",               (fun _ -> EXPRS);
+    "ERROR",               (fun a -> ERROR(find_line a));
+    "DELIM_MACRO_",        (fun a -> DELIM_MACRO_(find_ident a));
+    "AsmOperand",          (fun _ -> AsmOperand);
+    "PragmaMacro",         (fun a -> PragmaMacro(find_ident a));
+    "PragmaMacroInvocation", (fun a -> PragmaMacroInvocation(find_ident a));
+    "InitDeclaration",     (fun _ -> InitDeclaration);
+    "LiteralMacroArgument", (fun a -> LiteralMacroArgument(find_code a));
     "DECLS",               (fun _ -> DECLS);
     "MEM_DECLS",           (fun _ -> MEM_DECLS);
     "STMTS",               (fun _ -> STMTS);
@@ -2517,14 +2564,14 @@ let of_elem_data =
     "UsingDeclaration",                     (fun _ -> UsingDeclaration);
     "UsingDirective",                       (fun a -> UsingDirective(find_ident a));
     "Static_assertDeclaration",             (fun _ -> Static_assertDeclaration);
-    "AliasDeclaration",                     (fun a -> AliasDeclaration(find_ident a));
+    "AliasDeclaration",                     (fun a -> AliasDeclaration(Scanf.unescaped (find_ident a)));
     "OpaqueEnumDeclaration",                (fun _ -> OpaqueEnumDeclaration);
     "OpaqueEnumDeclarationClass",           (fun _ -> OpaqueEnumDeclarationClass);
     "OpaqueEnumDeclarationStruct",          (fun _ -> OpaqueEnumDeclarationStruct);
     "OpaqueEnumDeclarationMacro",           (fun a -> OpaqueEnumDeclarationMacro(find_ident a));
     "NodeclspecFunctionDeclaration",        (fun _ -> NodeclspecFunctionDeclaration);
-    "FunctionDefinition",                   (fun a -> FunctionDefinition(find_name a));
-    "NestedFunctionDefinition",             (fun a -> NestedFunctionDefinition(find_name a));
+    "FunctionDefinition",                   (fun a -> FunctionDefinition(Scanf.unescaped (find_name a)));
+    "NestedFunctionDefinition",             (fun a -> NestedFunctionDefinition(Scanf.unescaped (find_name a)));
     "TemplateDeclaration",                  (fun _ -> TemplateDeclaration);
     "DeductionGuide",                       (fun a -> DeductionGuide(find_name a));
     "ExplicitInstantiation",                (fun _ -> ExplicitInstantiation);
@@ -2675,10 +2722,10 @@ let of_elem_data =
 
 (* Literal *)
     "Literal",                     (fun _ -> Literal);
-    "IntegerLiteral",              (fun a -> IntegerLiteral(find_value a));
-    "CharacterLiteral",            (fun a -> CharacterLiteral(find_value a));
-    "FloatingLiteral",             (fun a -> FloatingLiteral(find_value a));
-    "StringLiteral",               (fun a -> StringLiteral(find_value a));
+    "IntegerLiteral",              (fun a -> IntegerLiteral(Scanf.unescaped (find_value a)));
+    "CharacterLiteral",            (fun a -> CharacterLiteral(Scanf.unescaped (find_value a)));
+    "FloatingLiteral",             (fun a -> FloatingLiteral(Scanf.unescaped (find_value a)));
+    "StringLiteral",               (fun a -> StringLiteral(Scanf.unescaped (find_value a)));
     "StringMacro",                 (fun a -> StringMacro(find_ident a));
     "BooleanLiteral",              (fun a -> BooleanLiteral(find_value a));
     "Nullptr",                     (fun _ -> Nullptr);
@@ -2894,10 +2941,10 @@ let of_elem_data =
     "TypeParameterKeyTypename", (fun _ -> TypeParameterKeyTypename);
 
 (* FunctionBody *)
-    "FunctionBody",                (fun a -> FunctionBody(find_name a));
+    "FunctionBody",                (fun a -> FunctionBody(Scanf.unescaped (find_name a)));
     "FunctionBodyDefault",         (fun _ -> FunctionBodyDefault);
     "FunctionBodyDelete",          (fun _ -> FunctionBodyDelete);
-    "FunctionTryBlock",            (fun a -> FunctionTryBlock(find_name a));
+    "FunctionTryBlock",            (fun a -> FunctionTryBlock(Scanf.unescaped (find_name a)));
     "FunctionBodyMacro",           (fun a -> FunctionBodyMacro(find_ident a));
     "FunctionBodyMacroInvocation", (fun a -> FunctionBodyMacroInvocation(find_ident a));
 
@@ -3074,7 +3121,7 @@ let of_elem_data =
     "IdentifierMacroInvocation",    (fun a -> IdentifierMacroInvocation(find_ident a));
     "NestedNameSpecifier",          (fun _ -> NestedNameSpecifier);
     "NestedNameSpecifierHead",      (fun _ -> NestedNameSpecifierHead);
-    "NestedNameSpecifierIdent",     (fun a -> NestedNameSpecifierIdent(find_ident a));
+    "NestedNameSpecifierIdent",     (fun a -> NestedNameSpecifierIdent(Scanf.unescaped (find_ident a)));
     "NestedNameSpecifierTempl",     (fun a -> NestedNameSpecifierTempl(find_ident a));
     "NestedNameSpecifierDeclty",    (fun _ -> NestedNameSpecifierDeclty);
     "PackExpansion",                (fun _ -> PackExpansion);

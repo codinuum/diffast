@@ -35,7 +35,7 @@ class tree_builder options =
   object
     inherit Lang_base.tree_builder
 
-    method from_xnode = Tree.of_xnode options
+    method from_xnode = Cpp_tree.of_xnode options
 
     method build_tree file =
       Xprint.verbose options#verbose_flag "parsing \"%s\"...%!" file#fullpath;

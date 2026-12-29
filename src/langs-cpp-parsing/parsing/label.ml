@@ -59,7 +59,14 @@ let macro_kind_to_string = function
 let macro_kind_to_rep = function
   | ObjectLike -> ""
   | FunctionLike {fm_params=sl;fm_va=s;_} ->
-      (String.concat ", " sl)^(if s = "" then "" else "...")
+      (* The variadic parameter is separate from the fixed parameters.
+         GNU named varargs keep their identifier before the ellipsis. *)
+      let params = match s with
+        | "" -> sl
+        | "__VA_ARGS__" -> sl @ ["..."]
+        | name -> sl @ [name ^ "..."]
+      in
+      String.concat ", " params
   | MK_DUMMY -> "MK_DUMMY"
 
 let macro_kind_to_attrs = function

@@ -1,6 +1,6 @@
 (*
    Copyright 2012-2020 Codinuum Software Lab <https://codinuum.com>
-   Copyright 2020-2025 Chiba Institute of Technology
+   Copyright 2020-2026 Chiba Institute of Technology
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -44,6 +44,31 @@ let is_asm_kw = Parser_aux.is_asm_kw
 let mknode = Ast.mknode env
 
 let mkleaf = Ast.mkleaf env
+
+(* The bare and parenthesized forms have the same expression label,
+   but the containing directive records their different token sequences. *)
+let bare_defined sp ep i =
+  let n = mkleaf sp ep (L.DefinedMacroExpression i) in
+  n#add_prefix "defined ";
+  n
+
+(* IF expr_macro_call also exists, without an enclosing pair of parens.
+   Preserve the actual delimiters in the parenthesized production. *)
+let mark_if_macro init cond =
+  match cond#label with
+  | L.ExpressionMacroInvocation _ | L.StatementMacroInvocation _ ->
+      (match init with
+      | Some i -> i
+      | None -> cond)#add_prefix "(";
+      cond#add_suffix ")"
+  | _ -> ()
+
+(* A branch can open a block whose closing brace occurs after #endif
+   or at the start of the next else clause. *)
+let open_block sp ep sl =
+  let n = mknode sp ep L.CompoundStatement sl in
+  n#set_braces (true, false);
+  n
 
 let mkerr sp ep msg =
   if env#keep_going_flag then
@@ -255,7 +280,8 @@ let check_macro_body ?(name="") sp ep (tl : Token.t list) tl_obj =
       [mkleaf sp ep lab], false
   end
 
-  | (ASM,_,_)::_ -> [mkleaf ~pvec:[0; 0] sp ep (L.AsmDefinition "")], false
+  (* Macro fragments have no parsed operands to unparse later. *)
+  | (ASM,_,_)::_ -> [mkleaf ~pvec:[0; 0] sp ep (L.AsmDefinition (Token.seq_to_repr tl))], false
 
   | (IDENT x,_,_)::(IDENT _,_,_)::(COMMA,_,_)::_ when is_asm_kw x ->
       [mkleaf sp ep (L.GnuAsmFragment (Token.seq_to_repr tl))], false
@@ -1077,6 +1103,7 @@ _odd_stmt:
 | IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     s0=odd_stmt
     { 
+      mark_if_macro i_opt c;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
       let pvec = [List.length cl; List.length il; 1; 1; 0] in
@@ -1085,6 +1112,7 @@ _odd_stmt:
 | IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     s0=statement ELSE
     { 
+      mark_if_macro i_opt c;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
       let pvec = [List.length cl; List.length il; 1; 1; 0] in
@@ -1093,6 +1121,7 @@ _odd_stmt:
 | IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     s0=statement ELSE s1=odd_stmt
     { 
+      mark_if_macro i_opt c;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
       let pvec = [List.length cl; List.length il; 1; 1; 1] in
@@ -1285,8 +1314,13 @@ type_id:
 ;
 
 compound_statement:
-| LBRACE sl_opt=statement_seq_opt RBRACE
-    { mknode $startpos $endpos L.CompoundStatement (list_opt_to_list sl_opt) }
+| l=LBRACE sl_opt=statement_seq_opt r=RBRACE
+    {
+      ignore l; ignore r;
+      let n = mknode $startpos $endpos L.CompoundStatement (list_opt_to_list sl_opt) in
+      n#set_braces (env#is_source_brace $startpos(l), env#is_source_brace $startpos(r));
+      n
+    }
 | LBRACE sl_opt=statement_seq_opt p=pp_stmt_if_section_closing
     { 
       env#stack#exit_block();
@@ -1341,6 +1375,7 @@ stmt_seq0:
 odd_if_stmt:
 | i=IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     { 
+      mark_if_macro i_opt c;
       ignore i;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
@@ -1423,17 +1458,18 @@ odd_if_stmt_open:
 | IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     l=LBRACE sl=stmt_seq0
     { 
+      mark_if_macro i_opt c;
       ignore l;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
-      let s_ = mknode $startpos(l) $endpos L.CompoundStatement sl in
+      let s_ = open_block $startpos(l) $endpos sl in
       let pvec = [List.length cl; List.length il; 1; 1; 0] in
       mknode ~pvec $startpos $endpos L.IfStatement (cl @ il @ [c; s_])
     }
 | WHILE LPAREN c=condition RPAREN l=LBRACE sl=stmt_seq0
     { 
       ignore l;
-      let s_ = mknode $startpos(l) $endpos L.CompoundStatement sl in
+      let s_ = open_block $startpos(l) $endpos sl in
       mknode ~pvec:[1; 1] $startpos $endpos L.WhileStatement [c; s_]
     }
 ;
@@ -1503,7 +1539,7 @@ odd_stmt_broken:
     { 
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
-      let c_ = mknode $startpos(c) $endpos (L.LogicalOrExpression b) [c] in
+      let c_ = mknode ~pvec:[1; 0] $startpos(c) $endpos (L.LogicalOrExpression b) [c] in
       let pvec = [List.length cl; List.length il; 1; 0; 0] in
       mknode ~pvec $startpos $endpos L.IfStatement (cl @ il @ [c_])
     }
@@ -1511,7 +1547,7 @@ odd_stmt_broken:
     { 
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
-      let c_ = mknode $startpos(c) $endpos (L.LogicalAndExpression a) [c] in
+      let c_ = mknode ~pvec:[1; 0] $startpos(c) $endpos (L.LogicalAndExpression a) [c] in
       let pvec = [List.length cl; List.length il; 1; 0; 0] in
       mknode ~pvec $startpos $endpos L.IfStatement (cl @ il @ [c_])
     }
@@ -1523,7 +1559,7 @@ odd_stmt_broken:
       ignore if_;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
-      let c_ = mknode $startpos(c) $endpos (L.LogicalAndExpression a) [c] in
+      let c_ = mknode ~pvec:[1; 0] $startpos(c) $endpos (L.LogicalAndExpression a) [c] in
       let pvec = [List.length cl; List.length il; 1; 0; 0] in
       let n_ = mknode ~pvec $startpos(if_) $endpos L.IfStatement (cl @ il @ [c_]) in
       let el0 = opt_to_list e0_opt in
@@ -1545,7 +1581,7 @@ odd_stmt_broken:
     }
 | WHILE LPAREN c=condition b=BAR_BAR_BROKEN
     { 
-      let c_ = mknode $startpos(c) $endpos (L.LogicalOrExpression b) [c] in
+      let c_ = mknode ~pvec:[1; 0] $startpos(c) $endpos (L.LogicalOrExpression b) [c] in
       mknode ~pvec:[1; 0] $startpos $endpos L.WhileStatement [c_]
     }
 ;
@@ -1690,7 +1726,7 @@ pp_stmt_if_group_broken:
 | pi=pp_ifx l=LBRACE
     { 
       ignore l;
-      let s = mknode $startpos(l) $endpos L.CompoundStatement [] in
+      let s = open_block $startpos(l) $endpos [] in
       mknode ~pvec:[1; 1] $startpos $endpos (pp_if_group()) [pi; s]
     }
 | pi=pp_ifx o=odd_if_stmt_open
@@ -1868,7 +1904,7 @@ pp_stmt_elif_group_broken:
       ignore l;
       env#stack#exit_block();
       env#pstat#close_brace();
-      let s = mknode $startpos(l) $endpos L.CompoundStatement [] in
+      let s = open_block $startpos(l) $endpos [] in
       mknode ~pvec:[1; 1] $startpos $endpos (_pp_elif_group pi) [pi; s]
     }
 | pi=pp_elif o=odd_if_stmt_open
@@ -2041,7 +2077,7 @@ pp_stmt_else_group_broken:
       ignore l;
       env#stack#exit_block();
       env#pstat#close_brace();
-      let s = mknode $startpos(l) $endpos L.CompoundStatement [] in
+      let s = open_block $startpos(l) $endpos [] in
       mknode ~pvec:[1; 1] $startpos $endpos (_pp_else_group pi) [pi; s]
     }
 | pi=pp_else o=odd_if_stmt_open
@@ -2181,7 +2217,9 @@ unlabeled_statement:
       reloc $startpos $endpos p
     }*)
 | p=pp_stmt_if_section_broken el=expression_list RPAREN s=statement
-    { 
+    {
+      (* The closing parenthesis belongs to the shared continuation. *)
+      (Xlist.last el)#add_suffix ")";
       p#add_children_r (el@[s]);
       p#set_pvec (p#pvec @ [List.length el; 1]);
       (*p#relab L.PpIfSectionBrokenIf;*)
@@ -2226,8 +2264,9 @@ unlabeled_statement:
       reloc $startpos $endpos p
     }
 | p=pp_stmt_if_section_broken MARKER sl_opt=statement_seq_opt RBRACE
-    { 
+    {
       let sl = list_opt_to_list sl_opt in
+      p#add_suffix "}";
       p#add_children_r sl;
       p#set_pvec (p#pvec @ [List.length sl]);
       reloc $startpos $endpos p
@@ -2524,8 +2563,12 @@ iteration_statement:
     { mknode ~pvec:[1; 1] $startpos $endpos L.WhileStatement [c; s] }
 | DO s=statement
     { mknode ~pvec:[1; 0] $startpos $endpos L.DoStatement [s] } %prec PREC
-| DO s=statement WHILE LPAREN e=expression RPAREN SEMICOLON
-    { mknode ~pvec:[1; 1] $startpos $endpos L.DoStatement [s; e] }
+| DO s=statement WHILE LPAREN e=expression RPAREN sc=SEMICOLON
+    {
+      let n = mknode ~pvec:[1; 1] $startpos $endpos L.DoStatement [s; e] in
+      if sc then n#add_suffix ";";
+      n
+    }
 
 | ODD_FOR LPAREN i=init_statement sc=SEMICOLON e_opt=ioption(expression) RPAREN
     { 
@@ -2856,6 +2899,7 @@ selection_statement:
 | IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     s=statement
     { 
+      mark_if_macro i_opt c;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
       let pvec = [List.length cl; List.length il; 1; 1; 0] in
@@ -2864,6 +2908,7 @@ selection_statement:
 | IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     s=statement ODD_ELSE
     { 
+      mark_if_macro i_opt c;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
       let pvec = [List.length cl; List.length il; 1; 1; 0] in
@@ -2872,6 +2917,7 @@ selection_statement:
 | IF c_opt=ioption(constexpr) LPAREN i_opt=ioption(init_statement) c=condition RPAREN
     s0=statement ELSE s1=statement
     { 
+      mark_if_macro i_opt c;
       let cl = opt_to_list c_opt in
       let il = opt_to_list i_opt in
       let pvec = [List.length cl; List.length il; 1; 1; 1] in
@@ -3704,19 +3750,22 @@ old_param_decl_list:
 ;
 
 old_param_decl:
-| dl=decl_specifier_seq il=old_init_decl_list SEMICOLON
-    { 
+| dl=decl_specifier_seq il=old_init_decl_list sc=SEMICOLON
+    {
       let pvec = [0; List.length dl; List.length il] in
-      mknode ~pvec $startpos $endpos L.SimpleDeclaration (dl @ il)
+      let n = mknode ~pvec $startpos $endpos L.SimpleDeclaration (dl @ il) in
+      if sc then n#add_suffix ";";
+      n
     }
 | d=DECL_MACRO { mkleaf $startpos $endpos (L.DeclarationMacro d) }
 ;
 
 old_init_decl_list:
 | o=old_init_decl { [o] }
-| ol=old_init_decl_list COMMA o=old_init_decl { ol @ [o] }
+| ol=old_init_decl_list COMMA o=old_init_decl { (Xlist.last ol)#add_suffix ","; ol @ [o] }
 | ol=old_init_decl_list COMMA c=cv_qualifier o=old_init_decl
-    { 
+    {
+      (Xlist.last ol)#add_suffix ",";
       o#set_pvec (1::(List.tl o#pvec));
       o#add_children_l [c];
       ol @ [o]
@@ -8052,12 +8101,12 @@ expr_macro_call:
 ;
 
 defined_macro_expression:
-| DEFINED i=IDENT_V               { mkleaf $startpos $endpos (L.DefinedMacroExpression i) }
+| DEFINED i=IDENT_V               { bare_defined $startpos $endpos i }
 | DEFINED LPAREN i=IDENT_V RPAREN { mkleaf $startpos $endpos (L.DefinedMacroExpression i) }
-| DEFINED i=IDENT                 { mkleaf $startpos $endpos (L.DefinedMacroExpression i) }
+| DEFINED i=IDENT                 { bare_defined $startpos $endpos i }
 | DEFINED LPAREN i=IDENT RPAREN   { mkleaf $startpos $endpos (L.DefinedMacroExpression i) }
 | DEFINED HAS_INCLUDE
-    { mkleaf $startpos $endpos (L.DefinedMacroExpression "__has_include") }
+    { bare_defined $startpos $endpos "__has_include" }
 | DEFINED LPAREN HAS_INCLUDE RPAREN
     { mkleaf $startpos $endpos (L.DefinedMacroExpression "__has_include") }
 ;
@@ -9654,20 +9703,20 @@ pp_ior_if_section:
     }
 ;
 pp_ior_if_group:
-| p=pp_ifx_e i=inclusive_or_expression BAR
-    { mknode ~pvec:[1; 1] $startpos $endpos (pp_if_group()) [p; i] }
+| p=pp_ifx_e i=inclusive_or_expression b=BAR
+    { i#add_suffix (" "^b); mknode ~pvec:[1; 1] $startpos $endpos (pp_if_group()) [p; i] }
 | p=pp_ifx_e pl=pp_ior_if_section_seq
     { mknode ~pvec:[1; List.length pl] $startpos $endpos (pp_if_group()) (p::pl) }
 ;
 pp_ior_elif_group:
-| p=pp_elif i=inclusive_or_expression BAR
-    { mknode ~pvec:[1; 1] $startpos $endpos (_pp_elif_group p) [p; i] }
+| p=pp_elif i=inclusive_or_expression b=BAR
+    { i#add_suffix (" "^b); mknode ~pvec:[1; 1] $startpos $endpos (_pp_elif_group p) [p; i] }
 | p=pp_elif pl=pp_ior_if_section_seq
     { mknode ~pvec:[1; List.length pl] $startpos $endpos (_pp_elif_group p) (p::pl) }
 ;
 pp_ior_else_group:
-| p=pp_else i=inclusive_or_expression BAR
-    { mknode ~pvec:[1; 1] $startpos $endpos (_pp_else_group p) [p; i] }
+| p=pp_else i=inclusive_or_expression b=BAR
+    { i#add_suffix (" "^b); mknode ~pvec:[1; 1] $startpos $endpos (_pp_else_group p) [p; i] }
 | p=pp_else pl=pp_ior_if_section_seq
     { mknode ~pvec:[1; List.length pl] $startpos $endpos (_pp_else_group p) (p::pl) }
 ;
@@ -11491,10 +11540,12 @@ decl_macro_call_:
       let pvec = [0; 0; List.length ml; 0; 0; 0] in
       mknode ~pvec $startpos $endpos (L.DeclarationMacroInvocation i) ml
     } %prec PREC
-| i=IDENT_V ml=macro_args SEMICOLON
-    { 
+| i=IDENT_V ml=macro_args sc=SEMICOLON
+    {
       let pvec = [0; 0; List.length ml; 0; 0; 0] in
-      mknode ~pvec $startpos $endpos (L.DeclarationMacroInvocation i) ml
+      let n = mknode ~pvec $startpos $endpos (L.DeclarationMacroInvocation i) ml in
+      if sc then n#add_suffix ";";
+      n
     }
 | d=decl_macro_call_ ml=macro_args
     { 

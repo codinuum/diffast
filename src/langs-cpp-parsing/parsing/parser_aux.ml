@@ -3109,6 +3109,15 @@ class dummy_stack = object (self)
   method! exit_enum () = ()
 end
 
+(* A token inserted during macro parsing can have exactly the same
+   coordinates as a real brace (in particular, EOF of a macro body).
+   Keep its own position object through lookahead, replay and reduction. *)
+module InsertedBraces = Hashtbl.Make(struct
+  type t = Lexing.position
+  let equal a b = a == b
+  let hash p = Hashtbl.hash p.Lexing.pos_cnum
+end)
+
 [%%capture_path
 class env = object (self)
   inherit [Source.c] Env_base.c as super
@@ -3149,6 +3158,15 @@ class env = object (self)
   val mutable in_body_brace_level = 0
 
   val mutable pstat = new pstat
+
+  val inserted_braces = InsertedBraces.create 16
+
+  method inserted_brace_pos (pos : Lexing.position) =
+    let p = { pos with pos_cnum = pos.pos_cnum } in
+    InsertedBraces.replace inserted_braces p ();
+    p
+
+  method is_source_brace pos = not (InsertedBraces.mem inserted_braces pos)
 
   val pending_macro_tbl = (Hashtbl.create 0 :
                              (string, Ast.node * L.macro_kind * Obj.t) Hashtbl.t)

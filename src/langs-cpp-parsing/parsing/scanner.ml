@@ -22592,13 +22592,13 @@ let conv_token (env : Aux.env) scanner (token : token) =
                 let plv, blv, last_rt = check_tokens ~name:x tl in
                 [%debug_log "plv=%d blv=%d last_rt=%s" plv blv (Token.rawtoken_to_string last_rt)];
                 let add_lbraces () =
-                  let t = mk T.LBRACE in
+                  let t = T.LBRACE, env#inserted_brace_pos stp, edp in
                   for _ = 1 to blv do
                     self#prepend_token t
                   done
                 in
                 let add_rbraces () =
-                  let t = mk T.RBRACE in
+                  let t = T.RBRACE, env#inserted_brace_pos stp, edp in
                   for _ = 1 to -blv do
                     self#prepend_token t
                   done
@@ -22643,7 +22643,7 @@ let conv_token (env : Aux.env) scanner (token : token) =
                     not (is_literal last_rt) &&
                     let add_lbraces () =
                       let tl = ref [] in
-                      let t = mk T.LBRACE in
+                      let t = T.LBRACE, env#inserted_brace_pos stp, edp in
                       for _ = 1 to blv do
                         tl := t :: !tl
                       done;
@@ -22651,7 +22651,7 @@ let conv_token (env : Aux.env) scanner (token : token) =
                     in
                     let add_rbraces () =
                       let tl = ref [] in
-                      let t = mk T.RBRACE in
+                      let t = T.RBRACE, env#inserted_brace_pos stp, edp in
                       for _ = 1 to -blv do
                         tl := t :: !tl
                       done;
@@ -36267,7 +36267,12 @@ module F (Stat : Aux.STATE_T) = struct
               for _ = 1 to env#brace_level do
                 if semicolon && not semicolon_last_only then
                   self#prepend_token (mk (T.SEMICOLON false));
-                self#prepend_token (mk T.RBRACE)
+                let t =
+                  if macro_body_parsing_flag then
+                    T.RBRACE, env#inserted_brace_pos stp, edp
+                  else mk T.RBRACE
+                in
+                self#prepend_token t
               done
             in
             let close_paren () =

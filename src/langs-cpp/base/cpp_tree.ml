@@ -1,6 +1,6 @@
 (*
    Copyright 2012-2020 Codinuum Software Lab <https://codinuum.com>
-   Copyright 2020-2025 Chiba Institute of Technology
+   Copyright 2020-2026 Chiba Institute of Technology
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -65,7 +65,48 @@ class c options root is_whole = object
 end
 
 let of_xnode options =
-  Tree.of_xnode ~tree_creator:(fun options nd -> new c options nd true) options
+  (* Markup supplies expanded names for ASTML and plain names for delta
+     fragments. Keep only C/C++ attributes, not source-location metadata. *)
+  let make_node opts (x : Diffast_misc.XML.node) children =
+    let attrs =
+      List.filter_map
+        (fun ((ns, k), v) ->
+          if ns = "" || ns = Diffast_core.Astml.cpp_ns then
+            Some (k, v)
+          else
+            None
+        ) x#raw_attr_list
+    in
+    let ordinal_tbl_opt =
+      match List.assoc_opt "___pvec" attrs with
+      | None -> None
+      | Some v ->
+          let count s =
+            let n = int_of_string s in
+            if n < 0 then invalid_arg "negative C/C++ child count";
+            n
+          in
+          let counts = if v = "" then [] else List.map count (String.split_on_char ',' v) in
+          Some (new ordinal_tbl counts)
+    in
+    let lab = L.of_elem_data x#localname attrs "" in
+    let nd = mknode opts ~ordinal_tbl_opt lab children in
+    let restore k put =
+      Option.iter (fun v -> put (Scanf.unescaped v)) (List.assoc_opt k attrs)
+    in
+    restore "___prefix" nd#data#set_prefix;
+    restore "___suffix" nd#data#set_suffix;
+    begin
+      match List.assoc_opt "___braces" attrs with
+      | None -> ()
+      | Some "left" -> nd#data#set_delimiters (true, false)
+      | Some "right" -> nd#data#set_delimiters (false, true)
+      | Some "none" -> nd#data#set_delimiters (false, false)
+      | Some _ -> invalid_arg "invalid C/C++ block delimiters"
+    end;
+    nd
+  in
+  Tree.of_xnode ~make_node ~tree_creator:(fun options nd -> new c options nd true) options
 
 
 
@@ -482,6 +523,7 @@ let of_ast options ast =
       set_loc nd loc;
       nd#data#set_prefix ast_nd#get_prefix;
       nd#data#set_suffix ast_nd#get_suffix;
+      nd#data#set_delimiters ast_nd#braces;
 
       if orig_loc_flag then
         proc_included_node nd;

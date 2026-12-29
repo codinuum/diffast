@@ -279,6 +279,10 @@ module Tree (L : Spec.LABEL_T) = struct
       method set_suffix s = suffix <- s
       method get_suffix = suffix
 
+      val mutable delimiters = true, true
+      method set_delimiters d = delimiters <- d
+      method get_delimiters = delimiters
+
       val mutable _eq = fun _ -> false
 
       val mutable source_fid = ""
@@ -340,7 +344,7 @@ module Tree (L : Spec.LABEL_T) = struct
         n
 
       method orig_elem_name_for_delta =
-        let n, _, _ = self#orig_to_elem_data_for_delta in
+        let n, _, _ = self#orig_label_for_delta in
         n
 
       method elem_attrs_for_delta =
@@ -348,11 +352,11 @@ module Tree (L : Spec.LABEL_T) = struct
         attrs
 
       method orig_elem_attrs_for_delta =
-        let _, attrs, _ = self#orig_to_elem_data_for_delta in
+        let _, attrs, _ = self#orig_label_for_delta in
         attrs
 
       method change_attr (attr : string) (v : string) =
-        let name, attrs, _ = self#orig_to_elem_data_for_delta in
+        let name, attrs, _ = self#orig_label_for_delta in
         if List.mem_assoc attr attrs then begin
           let attrs' = dec_attrs (List.remove_assoc attr attrs) in
           let lab' = of_elem_data name ((attr, v)::attrs') in
@@ -363,13 +367,13 @@ module Tree (L : Spec.LABEL_T) = struct
         end
 
       method delete_attr (attr : string) =
-        let name, attrs, _ = self#orig_to_elem_data_for_delta in
+        let name, attrs, _ = self#orig_label_for_delta in
         let attrs' = dec_attrs (List.remove_assoc attr attrs) in
         orig_lab_opt <- Some (of_elem_data name attrs');
         (*self#update*)
 
       method insert_attr (attr : string) (v : string) =
-        let name, attrs, _ = self#orig_to_elem_data_for_delta in
+        let name, attrs, _ = self#orig_label_for_delta in
         let attrs' = dec_attrs (List.remove_assoc attr attrs) in
         orig_lab_opt <- Some (of_elem_data name ((attr, v)::attrs'));
         (*self#update*)
@@ -532,11 +536,43 @@ module Tree (L : Spec.LABEL_T) = struct
 
       method is_special = L.is_special lab
 
-      method to_elem_data = L.to_elem_data self#src_loc lab
+      (* Keep concrete syntax out of edit attributes and label equality.
+         Only C/C++ currently opts into these optional wire attributes. *)
+      method private with_layout ~strip ((name, attrs, text) as elem) =
+        if L.lang_prefix <> Astml.cpp_prefix then
+          elem
+        else
+          let add key v attrs =
+            let key = if strip then key else Astml.add_prefix L.lang_prefix key in
+            (key, v) :: attrs
+          in
+          let attrs =
+            match ordinal_tbl_opt with
+            | None -> attrs
+            | Some tbl ->
+                add "___pvec" (String.concat "," (List.map string_of_int tbl#list)) attrs
+          in
+          let attrs =
+            match delimiters with
+            | true, true -> attrs
+            | true, false -> add "___braces" "left" attrs
+            | false, true -> add "___braces" "right" attrs
+            | false, false -> add "___braces" "none" attrs
+          in
+          let affix key s attrs =
+            if s = "" then attrs else add key (XML.encode_string s) attrs
+          in
+          name, (attrs |> affix "___prefix" prefix |> affix "___suffix" suffix), text
+
+      method to_elem_data =
+        self#with_layout ~strip:false (L.to_elem_data self#src_loc lab)
 
       method to_elem_data_for_delta = L.to_elem_data ~strip:true ?afilt:None self#src_loc lab
 
       method orig_to_elem_data_for_delta =
+        self#with_layout ~strip:true self#orig_label_for_delta
+
+      method private orig_label_for_delta =
         let lab_ =
           match orig_lab_opt with
           | Some l -> l
@@ -2115,6 +2151,8 @@ module Tree (L : Spec.LABEL_T) = struct
 
   let of_xnode
       ?(tree_creator=fun options nd -> new c options nd true)
+      ?(make_node=fun options xnode children ->
+          mknode options (of_elem_data xnode#tag xnode#attr_list) children)
       (options : #Parser_options.c)
       (xnode : XML.node)
       =
@@ -2125,9 +2163,7 @@ module Tree (L : Spec.LABEL_T) = struct
       end
       else begin
         let children = scan_xnodes xnode#children in
-        let attrs = xnode#attr_list in
-        let nd = mknode options (of_elem_data tag attrs) children in
-        nd
+        make_node options xnode children
       end
     and scan_xnodes xnodes =
       List.fold_right

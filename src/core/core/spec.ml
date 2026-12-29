@@ -37,6 +37,10 @@ class type node_data_t = object ('self)
   method set_suffix : string -> unit
   method get_suffix : string
 
+  (* Concrete layout, independent of the node label. *)
+  method set_delimiters : bool * bool -> unit
+  method get_delimiters : bool * bool
+
   method gid     : GI.t
   method set_gid : GI.t -> unit
 

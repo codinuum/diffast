@@ -74,6 +74,11 @@ class node
       end
       | Some i -> i
 
+    (* Delimiters on a partial compound statement are independent. *)
+    val mutable braces = true, true
+    method set_braces b = braces <- b
+    method braces = braces
+
     val mutable prefix = ""
     method add_prefix s = prefix <- s^prefix
     method get_prefix = prefix

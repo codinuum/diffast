@@ -1,6 +1,6 @@
 (*
    Copyright 2012-2020 Codinuum Software Lab <https://codinuum.com>
-   Copyright 2020-2025 Chiba Institute of Technology
+   Copyright 2020-2026 Chiba Institute of Technology
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -86,7 +86,40 @@ let has_orig_lab nd =
 let get_nth_children = Sourcecode._get_logical_nth_child
 
 
-let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
+(* decl_specifier_seq appends trailing attributes to the last logical
+   slot. For enums this is also the slot used for the enumerator list. *)
+let split_trailing_attrs nodes =
+  let rec split n =
+    if n = 0 then
+      0
+    else
+      match getlab nodes.(n-1) with
+      | GnuAttribute _ | StandardAttributeSpecifier | AlignmentAttributeSpecifier _
+      | ContractAttributeSpecifierExpects | ContractAttributeSpecifierEnsures _
+      | ContractAttributeSpecifierAssert | AttributeToken _ -> split (n-1)
+      | _ -> n
+  in
+  let size = Array.length nodes in
+  let k = split size in
+  if k = size then
+    nodes, [||]
+  else
+    Array.sub nodes 0 k, Array.sub nodes k (size-k)
+
+(* A conditional expression list can carry a separator both on its
+   section and at the end of each alternative. Only suppress the outer
+   comma when every nonempty branch supplies one. A missing or empty
+   branch contributes no arguments and needs no extra separator. *)
+let branches_have_comma children =
+  let ends_in_comma n =
+    let a = n#initial_children in
+    String.ends_with ~suffix:"," a.(Array.length a - 1)#data#get_suffix
+  in
+  let nonempty n = L.is_pp_group (getlab n) && n#initial_nchildren > 1 in
+  Array.exists nonempty children &&
+  Array.for_all (fun n -> not (nonempty n) || ends_in_comma n) children
+
+let rec pr_node ?(fail_on_error=true) ?(omit_comma=false) ?(va=false) ?(prec=0) node =
   ignore va;
   ignore prec;
   let pr_node_ = pr_node ~fail_on_error in
@@ -124,7 +157,35 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
         with
           _ -> pr_string error_symbol
   in
-  let pr_macro_invocation i = pr_string i; pr_lparen(); pb#pr_a pr_comma pr_node_ children; pr_rparen() in
+  let pr_macro_invocation i =
+    (* A statement sequence inside a single macro argument is represented
+       by sibling statements, with the semicolons on the statements. *)
+    let sep =
+      match getlab node with
+      | ExpressionMacroInvocation _ | StatementMacroInvocation _ when
+          nchildren > 1 &&
+          Array.for_all (fun n -> L.is_stmt (getlab n)) children &&
+          Array.exists (fun n -> n#data#get_suffix = ";") children
+        -> pad1
+      | _ -> pr_comma
+    in
+    (* macro_arg_list puts a delimiter macro between its neighbours.
+       These three children are part of a single argument. *)
+    let delim x =
+      match getlab x with
+      | DELIM_MACRO _ -> x#initial_nchildren = 0
+      | _ -> false
+    in
+    pr_string i; pr_lparen();
+    Array.iteri
+      (fun k x ->
+        if k > 0 then begin
+          if delim x || delim children.(k-1) then pad1() else sep()
+        end;
+        pr_node_ x
+      ) children;
+    pr_rparen()
+  in
 
   let pr_seq ?(head=pr_none) ?(sep=pad1) ?(tail=pr_none) () = pb#pr_a ~head ~tail sep pr_node_ children in
 
@@ -141,7 +202,8 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | DECLS               -> pr_seq ~sep:pr_cut ()
   | MEM_DECLS           -> pr_seq ~sep:pr_cut ()
   | STMTS               -> pb#open_vbox 0; pr_seq ~sep:pr_cut (); pb#close_box()
-  | EXPRS               -> pr_seq ~sep:pr_comma ()
+  (* expression_list is an alias for initializer_list in macro fragments. *)
+  | EXPRS               -> pr_init_items ~fail_on_error ~followed:false children
   | INITS               -> pr_seq ~sep:pr_comma ()
   | LABELS              -> pr_seq()
   | SPECS               -> pr_seq()
@@ -150,6 +212,7 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | TEMPL_PARAMS        -> pr_seq ~sep:pr_comma ()
   | TEMPL_ARGS          -> pr_seq ~sep:pr_comma ()
   | DELIM_MACRO_ i      -> pr_macro_invocation i
+  | DELIM_MACRO i when nchildren = 0 -> pr_id i
   | DELIM_MACRO i -> begin
       for i = 0 to nchildren - 2 do
         if i > 0 then pr_comma();
@@ -227,7 +290,8 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
 (* Declaration *)
   | InitDeclaration                      -> pb#pr_a pr_cut pr_node_ children
   | SimpleDeclaration                    -> pb#open_hbox(); pr_seq(); pb#close_box()
-  | AsmDefinition _                      -> pr_nth_children 0; pr_string "asm"; pr_nth_children 1
+  | AsmDefinition text when text <> "" -> pr_string text
+  | AsmDefinition _ -> pr_nth_children 0; pr_string "asm"; pr_nth_children 1
   | NamespaceAliasDefinition i -> begin
       pr_string "namespace "; pr_id i; pr_eq(); pr_nth_child 0
   end
@@ -334,18 +398,32 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | LabeledStatement     -> pr_seq()
   | SelectionStatement   -> pr_string "<selection-statement>"
   | IfStatement -> begin
-      let has_paren =
-        try
-          let lab = getlab (nth_children 2).(0) in
-          not (L.is_expr_macro_ivk lab) && not (L.is_stmt_macro_ivk lab)
-        with _ -> true
+      let cond = nth_children 2 in
+      (* A macro condition carries its actual delimiters, if any. *)
+      let wrap =
+        match cond with
+        | [| c |] -> not (L.is_expr_macro_ivk (getlab c) || L.is_stmt_macro_ivk (getlab c))
+        | _ -> true
+      in
+      (* An unfinished "if (" or "if (x ||" has its right parenthesis
+         after #endif, on the shared continuation. *)
+      let unfinished =
+        nth_children 3 = [||] &&
+        match cond with
+        | [||] -> true
+        | [| c |] -> begin
+            match getlab c with
+            | LogicalAndExpression _ | LogicalOrExpression _ -> get_nth_children c 1 = [||]
+            | _ -> false
+        end
+        | _ -> false
       in
       pr_string "if ";
       pr_nth_children 0;
-      if has_paren then pr_lparen();
+      if wrap then pr_lparen();
       pr_nth_children 1; pr_nth_children 2;
-      if has_paren then pr_rparen();
-      pad1();
+      if wrap && not unfinished then pr_rparen();
+      if not unfinished then pad1();
       pr_nth_children 3;
       pr_nth_children ~head:pb#pr_else 4
   end
@@ -353,24 +431,40 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | SwitchStatement -> pr_string "switch "; pr_seq()
   (*| EmptyStatement  -> _pr_semicolon()*)
   | CompoundStatement -> begin
-      if nchildren = 0 then
-        pr_string "{}"
-      else begin
-        pb#pr_block_head();
-        pr_seq ~sep:pr_cut ();
-        pb#pr_block_end()
-      end
+      (* Macro calls can supply either or both braces. A conditional
+         branch may leave its block open until after the directive. *)
+      match node#data#get_delimiters with
+      | true, true when nchildren = 0 -> pr_string "{}"
+      | left, right ->
+          if left then begin
+            if nchildren = 0 then
+              pr_lbrace()
+            else
+              pb#pr_block_head()
+          end;
+          pr_seq ~sep:pr_cut ();
+          if left && nchildren > 0 then begin
+            if right then
+              pb#pr_block_end()
+            else
+              pb#close_box()
+          end
+          else if right then begin
+            if nchildren > 0 then pr_cut();
+            pr_rbrace()
+          end
   end
   | IterationStatement -> pr_string "<iteration-statement>"
   | WhileStatement     -> pr_string "while "; pr_lparen(); pr_nth_children 0; pr_rparen(); pr_nth_children 1
   | DoStatement -> begin
       pr_string "do "; pr_nth_children 0;
       if nth_children 1 <> [||] then begin
-        pr_string "while ";
+        (* The parser saves a real terminator in the suffix. In macro
+           definitions the scanner can supply a synthetic semicolon. *)
+        pr_string " while ";
         pr_lparen();
         pr_nth_children 1;
-        pr_rparen();
-        _pr_semicolon()
+        pr_rparen()
       end
   end
   | ForStatement -> begin
@@ -402,17 +496,19 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
       end
   end
   | GotoStatement i            -> pr_string "goto "; pr_string i
-  | ComputedGotoStatement      -> pr_string "goto"
+  | ComputedGotoStatement      -> pr_string "goto"; pr_seq ~head:pad1 ()
   | CoroutineReturnStatement   -> pr_string "co_return"; pr_nth_children ~head:pad1 0
 
   | StatementMacroInvocation i -> pr_macro_invocation i
   | StatementMacro i           -> pr_id i
-  | IterationMacroInvocation i -> pr_macro_invocation i
-  | IterationMacro i           -> pr_id i
+  (* The first child already contains the complete call, not an argument.
+     The following compound statement is outside its parentheses. *)
+  | IterationMacroInvocation _ -> pr_seq()
+  | IterationMacro i           -> pr_id i; pr_seq ~head:pad1 ()
 
 (* Expression *)
   | This                         -> pr_string "this"
-  | ParenthesizedExpression      -> pr_lparen(); pr_nth_child 0; pr_rparen()
+  | ParenthesizedExpression      -> pr_lparen(); pr_seq(); pr_rparen()
   | RequiresExpression           -> pr_string "requires "; pr_seq()
   | FoldExpression -> begin
       pr_lparen();
@@ -428,9 +524,28 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
       pr_nth_children 4;
       pr_nth_children 5
   end
-  | LogicalOrExpression i   -> pr_nth_child 0; pad1(); pr_string i; pad1(); pr_nth_child 1
-  | LogicalAndExpression i  -> pr_nth_child 0; pad1(); pr_string i; pad1(); pr_nth_child 1
-  | InclusiveOrExpression i -> pr_nth_child 0; pad1(); pr_string i; pad1(); pr_nth_child 1
+  | LogicalOrExpression op | LogicalAndExpression op | InclusiveOrExpression op ->
+      (* A leading operator has an empty left slot. In a longer chain
+         the first operand can be followed by several conditional units
+         before the final operand. Empty op means the units supply it. *)
+      if op = "" then
+        pr_seq()
+      else begin
+        let leading = nchildren > 0 && node#data#get_ordinal 0 = 1 in
+        if leading then begin
+          pr_string op;
+          pad1()
+        end;
+        Array.iteri
+          (fun k c ->
+            if k > 0 then pad1();
+            pr_node_ c;
+            if k = 0 && not leading then begin
+              pad1();
+              pr_string op
+            end
+          ) children
+      end
   | ExclusiveOrExpression i -> pr_nth_child 0; pad1(); pr_string i; pad1(); pr_nth_child 1
   | AndExpression i         -> pr_nth_child 0; pad1(); pr_string i; pad1(); pr_nth_child 1
 
@@ -504,8 +619,25 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | PostfixExpressionSubscr     -> pr_nth_child 0; pr_lbracket(); pr_nth_child 1; pr_rbracket()
   | PostfixExpressionFunCall -> begin
       pb#open_hbox();
-      pr_nth_child 0;
-      pr_nth_children 1;
+      let callee = children.(0) in
+      (* The scanner can reinterpret a SimpleTypeSpecifier as a callee.
+         Only this path has a length-encoded identifier and no delimiters.
+         Normal and split preprocessor calls carry their own punctuation. *)
+      begin match getlab callee with
+      | Identifier i when callee#data#get_suffix = "" &&
+                          i <> "" && i.[0] >= '0' && i.[0] <= '9' &&
+                          Ast.encode_ident (Ast.decode_ident i) = i ->
+          pr_string callee#data#get_prefix;
+          pr_id (Ast.decode_ident i);
+          let args = nth_children 1 in
+          begin match args with
+          | [| a |] when (match getlab a with
+                         | ArgumentsMacro _ | ArgumentsMacroInvocation _ -> true
+                         | _ -> false) -> pad1(); pr_node_ a
+          | _ -> pr_lparen(); pb#pr_a pad1 pr_node_ args; pr_rparen()
+          end
+      | _ -> pr_nth_child 0; pr_nth_children 1
+      end;
       pb#close_box()
   end
   | PostfixExpressionFunCallGuarded i       -> pr_nth_child 0; pr_id i; pr_lparen(); pr_nth_children 1; pr_rparen()
@@ -514,13 +646,15 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | PostfixExpressionExplicitTypeConvExpr   -> pr_nth_children 0; pr_lparen(); pr_nth_children 1; pr_rparen()
   | PostfixExpressionExplicitTypeConvBraced -> pr_seq()
   | PostfixExpressionDot -> begin
-      pr_nth_child 0;
+      pr_nth_children 0;
       pr_string ".";
       pr_nth_children ~tail:pad1 1;
       pr_nth_children 2
   end
   | PostfixExpressionArrow -> begin
-      pr_nth_child 0;
+      (* In macro arguments such as (p)->field, (p) may already have
+         been printed by a surrounding CastExpression. *)
+      pr_nth_children 0;
       pr_string "->";
       pr_nth_children ~tail:pad1 1;
       pr_nth_children 2
@@ -612,7 +746,8 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
 
   | ExpressionMacroInvocation i       -> pr_macro_invocation i
   | LogicalOrMacroInvocation i        -> pr_macro_invocation i
-  | DefinedMacroExpression i          -> pr_string (sprintf "defined(%s)" i)
+  | DefinedMacroExpression i when String.ends_with ~suffix:"defined " prefix -> pr_id i
+  | DefinedMacroExpression i -> pr_string (sprintf "defined(%s)" i)
   | HasIncludeExpression s            -> pr_string (sprintf "__has_include(%s)" s)
   | HasAttributeExpression            -> pr_string "__has_cpp_attribute"; pr_seq ~sep:pr_none ()
 
@@ -700,7 +835,8 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | SimpleTypeSpecifier i -> begin
       let ca2 = nth_children 2 in
       if ca2 = [||] then begin
-        pr_nth_children 0; pr_string (Ast.decode_ident i)
+        pr_nth_children 0; pr_string (Ast.decode_ident i);
+        pr_nth_children ~head:pad1 3
       end
       else
         pr_seq ~sep:pr_none ()
@@ -713,9 +849,23 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
       else
         pr_nth_children 2
   end
-  | ElaboratedTypeSpecifierStruct i -> pr_string "struct "; pr_id (Ast.decode_ident i)
-  | ElaboratedTypeSpecifierUnion i  -> pr_string "union "; pr_id (Ast.decode_ident i)
-  | ElaboratedTypeSpecifierEnum i   -> pr_string "enum "; pr_id (Ast.decode_ident i)
+  | ElaboratedTypeSpecifierStruct i | ElaboratedTypeSpecifierUnion i ->
+      pr_string (match getlab node with ElaboratedTypeSpecifierStruct _ -> "struct " | _ -> "union ");
+      pr_nth_children ~tail:pad1 0;
+      pr_nth_children 1;
+      let name, attrs = split_trailing_attrs (nth_children 2) in
+      if name = [||] then
+        pr_id (Ast.decode_ident i)
+      else
+        pb#pr_a pad1 pr_node_ name;
+      pb#pr_a ~head:pad1 pad1 pr_node_ attrs
+
+  | ElaboratedTypeSpecifierEnum i ->
+      pr_string "enum "; pr_nth_children 0; pr_id (Ast.decode_ident i);
+      let base, attrs = split_trailing_attrs (nth_children 1) in
+      pb#pr_a ~head:pr_colon pad1 pr_node_ base;
+      pb#pr_a ~head:pad1 pad1 pr_node_ attrs
+
   | TypenameSpecifier _             -> pr_string "typename "; pr_seq ~sep:pr_none ()
   | CvQualifier                     -> pr_string "<cv-qualifier>"
   | TypeMacro i                     -> pr_id i
@@ -738,35 +888,73 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
       pr_lbracket(); pr_nth_child 0; pr_rbracket(); pr_nth_child 1;
       pr_lparen(); pr_nth_child 2; pr_rparen()
 
-  | ClassSpecifier -> begin
-      let mema = nth_children 1 in
-      if mema = [||] then begin
-        pr_nth_child 0; pad1(); pr_string "{}"
-      end
-      else begin
-        pb#open_vbox 0;
-        pr_nth_child 0;
-        pad1();
-        pb#pr_block_head();
-        pb#pr_a pr_cut pr_node_ mema;
-        pb#pr_block_end();
-        pb#close_box()
-      end
-  end
-  | EnumSpecifier -> begin
-      let mema = nth_children 1 in
-      if mema = [||] then begin
-        pr_nth_child 0; pad1(); pr_string "{}"
-      end
-      else begin
-        pb#open_vbox 0;
-        pr_nth_child 0;
-        pad1();
-        pb#pr_block_head();
-        pb#pr_a pr_cut pr_node_ (nth_children 1);
-        pb#pr_block_end();
-        pb#close_box()
-      end
+  | ClassSpecifier | EnumSpecifier -> begin
+      (* Both grammars use logical slots for leading specifiers, the head,
+         the body and an optional trailer. Enumerator commas are suffixes. *)
+      let is_enum = getlab node = EnumSpecifier in
+      let head = nth_children 1 in
+      let body, attrs =
+        if is_enum then
+          split_trailing_attrs (nth_children 2)
+        else
+          nth_children 2, [||]
+      in
+      pb#open_vbox 0;
+      pr_nth_children ~tail:pad1 0;
+      pb#pr_a pad1 pr_node_ head;
+      begin
+        match getlab node, head, body with
+        | ClassSpecifier, [| h |], _ when begin
+            match getlab h with
+            | ClassBodyHeadMacro _ | ClassBodyHeadMacroInvocation _ -> true
+            | _ -> false
+        end ->
+          (* Paired macros supply the delimiters. *)
+          pr_cut(); pb#pr_a pr_cut pr_node_ body; pr_cut()
+
+      | ClassSpecifier, _, [| b |] when begin
+          match getlab b with
+          | PpIfSection _ -> true
+          | _ -> false
+      end ->
+          (* Each conditional branch already contains a ClassBody. *)
+          pr_node_ b
+
+      | _, _, [||] -> pr_string " {}"
+
+      | _ ->
+          pad1();
+          pb#pr_block_head();
+          (* A comma on a conditional enumerator belongs inside each
+             branch. A standalone comma after #endif would be invalid
+             when the branch is disabled. *)
+          let rec pr_enum more item =
+            let comma = item#data#get_suffix = "," in
+            match getlab item with
+            | PpIfSection _ ->
+                pb#pr_a pr_cut (pr_enum (more || comma)) item#initial_children
+
+            | PpIfGroup _ | PpElifGroup _ | PpElseGroup _ ->
+                let items = item#initial_children in
+                Array.iteri
+                  (fun i child ->
+                    if i > 0 then pr_cut();
+                    pr_enum (more && i = Array.length items - 1) child
+                ) items
+
+            | lab when L.is_pp_directive lab -> pr_node_ ~omit_comma:true item
+
+            | _ ->
+                pr_node_ item;
+                if more && not comma then pr_string ","
+          in
+          let pr_item x = if is_enum then pr_enum false x else pr_node_ x in
+          pb#pr_a pr_cut pr_item body;
+          pb#pr_block_end()
+      end;
+      pb#pr_a ~head:pad1 pad1 pr_node_ attrs;
+      pr_nth_children ~head:pad1 3;
+      pb#close_box()
   end
 
 (* BasicType *)
@@ -897,15 +1085,15 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
 (* ClassHead *)
   | ClassHead                  -> pr_string "<class-head>"
   | ClassHeadClass             -> pr_string "class "; pr_seq()
-  | ClassHeadStruct            -> pr_string "struct "; pr_seq()
-  | ClassHeadUnion             -> pr_string "union "; pr_seq()
+  | ClassHeadStruct            -> pr_string "struct"; pr_seq ~head:pad1 ()
+  | ClassHeadUnion             -> pr_string "union"; pr_seq ~head:pad1 ()
   | ClassHeadMsRefClass        -> pr_string "ref class"; pr_seq()
   | ClassHeadMacro i           -> pr_id i
   | ClassHeadMacroInvocation i -> pr_macro_invocation i
 
 (* EnumHead *)
   | EnumHead            -> pr_string "<enum-head>"
-  | EnumHeadEnum        -> pr_string "enum "; pr_seq()
+  | EnumHeadEnum        -> pr_string "enum"; pr_seq ~head:pad1 ()
   | EnumHeadEnumClass   -> pr_string "enum class "; pr_seq()
   | EnumHeadEnumStruct  -> pr_string "enum struct "; pr_seq()
   | EnumHeadEnumMacro i -> pr_id i
@@ -983,11 +1171,12 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | MemberDeclarator           -> pr_string "<member-declarator>"
   | MemberDeclaratorDecl       -> pb#pr_a pad1 pr_node_ children
   | MemberDeclaratorBitField i -> begin
-      pr_string i;
-      pr_nth_children 0;
+      if nth_children 0 = [||] then pr_string i else pr_nth_children 0;
+      pr_nth_children ~head:pad1 1;
       pr_colon();
-      pr_nth_children 1;
-      pr_nth_children 2
+      pr_nth_children 2;
+      pr_nth_children ~head:pad1 3;
+      pr_nth_children ~head:pad1 4
   end
 
 (* Label *)
@@ -1007,7 +1196,25 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
 
 (* Member *)
   | MemberSpecification   -> pr_seq ~sep:pr_cut ()
-  | MemberDeclarationDecl -> pb#open_hbox(); pr_seq(); pb#close_box()
+  | MemberDeclarationDecl -> begin
+      (* The parser keeps the semicolon but not the separators between
+         declarators. A control line can intervene after a comma. *)
+      pb#open_hbox();
+      let decls = nth_children 2 in
+      pr_nth_children ~tail:pad1 0;
+      pr_nth_children ~tail:(if decls = [||] then pr_none else pad1) 1;
+      Array.iteri
+        (fun i d ->
+          if i > 0 && not (L.is_pp_directive (getlab decls.(i-1))) then
+            pr_comma();
+          if L.is_pp_directive (getlab d) then begin
+            force_newline(); pr_node_ d; force_newline()
+          end
+          else
+            pr_node_ d
+      ) decls;
+      pb#close_box()
+  end
 
   | MsProperty i ->
       pr_string "property "; pr_nth_child 0; pad1(); pr_id i;
@@ -1036,7 +1243,7 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | BaseMacro i                      -> pr_id i
   | BaseSpecMacro i                  -> pr_id i
   | BaseSpecMacroInvocation i        -> pr_macro_invocation i
-  | SuffixMacro i                    -> pr_id i
+  | SuffixMacro i                    -> pr_seq ~tail:pad1 (); pr_id i
   | SuffixMacroInvocation i          -> pr_macro_invocation i
   | DslMacroArgument                 -> pr_lparen(); pr_seq(); pr_rparen()
   | ClassVirtSpecifierFinal          -> pr_string "final"
@@ -1136,19 +1343,21 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | ExceptionDeclaration              -> pr_seq()
   | ExpressionList                    -> pr_lparen(); pr_seq(); pr_rparen(); pr_nth_children 1
   | EqualInitializer                  -> pr_string "= "; pr_nth_child 0
-  | DesignatedInitializerClause -> begin
-      if L.is_desig_old (getlab children.(0)) then begin
-        pr_nth_child 0; pr_colon(); pr_nth_child 1
-      end
-      else begin
-        pr_seq()
-      end
-  end
+  | DesignatedInitializerClause ->
+      (* Old GNU field designators already print their colon. *)
+      pb#pr_a pr_none pr_node_ (nth_children 0);
+      pr_nth_children ~head:pad1 1
+
   | DesignatorField i                 -> pr_string ("."^i)
   | DesignatorIndex                   -> pr_lbracket(); pr_seq(); pr_rbracket()
-  | DesignatorRange                   -> pr_lbracket(); pr_seq ~sep:pr_ellipsis (); pr_rbracket()
+  | DesignatorRange ->
+      pr_lbracket(); pr_seq ~sep:(fun () -> pr_string " ... ") (); pr_rbracket()
+
   | TrailingReturnType                -> pr_string " -> "; pr_nth_child 0
-  | BracedInitList                    -> pr_lbrace(); pr_seq(); pr_rbrace()
+
+  | BracedInitList ->
+      pr_lbrace(); pr_init_items ~fail_on_error ~followed:false children; pr_rbrace()
+
   | ForRangeDeclaration -> begin
       pr_nth_children 0;
       pr_nth_children 1;
@@ -1204,13 +1413,41 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | BalancedTokenBrace                -> pr_lbrace(); pr_seq(); pr_rbrace()
   | BalancedTokenSingle s             -> pr_string s
   | TokenSeq s                        -> pr_string s
-  | ObjectLikeMacro                   -> pad1(); pr_seq()
-  | FunctionLikeMacro mk -> begin
-      pr_lparen(); pr_string (L.macro_kind_to_rep mk); pr_rparen(); pad1();
-      pr_seq();
-  end
-  | OperatorMacro i                   -> pr_id i
-  | OperatorMacroInvocation i         -> pr_macro_invocation i
+  | ObjectLikeMacro | FunctionLikeMacro _ ->
+      begin
+        match getlab node with
+        | FunctionLikeMacro mk -> pr_lparen(); pr_string (L.macro_kind_to_rep mk); pr_rparen()
+        | _ -> ()
+      end;
+      pad1();
+      (* MARKER initializer_list EOF uses a synthetic BracedInitList as
+         the root of a macro fragment. Actual braces are one level down. *)
+      begin
+        match children with
+        | [| root |] when getlab root = BracedInitList ->
+            pr_init_items ~fail_on_error ~followed:false root#initial_children
+        | _ -> pr_seq()
+      end
+
+  | OperatorMacro i ->
+      (* A bare macro, a prefix operator, or an infix operator. *)
+      if nchildren = 2 then begin pr_nth_child 0; pad1() end;
+      pr_id i;
+      if nchildren > 0 then begin
+        let rhs = children.(nchildren - 1) in
+        if getlab rhs <> ParenthesizedExpression then pad1();
+        pr_node_ rhs
+      end
+
+  | OperatorMacroInvocation i ->
+      (* The operands surround the invocation and are not arguments. *)
+      pr_nth_children ~tail:pad1 0;
+      pr_id i; pr_lparen();
+      pb#pr_a pr_comma pr_node_ (nth_children 1);
+      pr_rparen();
+      pr_nth_children ~head:pad1 2;
+      pr_nth_children ~head:pad1 3
+
   | DefiningTypeSpecifierSeq          -> pr_string "<defining-type-specifier-seq>"
   | DeclSpecifierSeq                  -> pr_string "<decl-specifier-seq>"
   | TypeSpecifierSeq                  -> pr_seq()
@@ -1223,6 +1460,7 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
       pr_seq();
       if has_rparen then pr_rparen()
   end
+
   | FunctionHeadMacro i               -> pr_id i
   | AccessSpecAnnot i                 -> pr_id i
   | EnumeratorMacroInvocation i       -> pr_macro_invocation i
@@ -1270,7 +1508,7 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   | AsmDirective i                    -> pr_string ("."^i)
   | VaArgs s                          -> pr_string s
   | ClassBody -> begin
-      pb#pr_block_head(); pb#pr_a pr_cut pr_node_ (nth_children 1); pb#pr_block_end()
+      pb#pr_block_head(); pr_seq ~sep:pr_cut (); pb#pr_block_end()
   end
   | ClassBodyHeadMacro i              -> pr_id i
   | ClassBodyEndMacro i               -> pr_id i
@@ -1345,10 +1583,70 @@ let rec pr_node ?(fail_on_error=true) ?(va=false) ?(prec=0) node =
   end;
 
   let suffix = node#data#get_suffix in
-  if suffix <> "" then
+  let skip_comma =
+    suffix = "," &&
+    (omit_comma ||
+    match getlab node with
+    | PpIfSection _ -> branches_have_comma children
+    | _ -> false)
+  in
+  if suffix <> "" && not skip_comma then
     pr_string suffix
 
-
+(* initializer_list records commas as suffixes. The separate
+   designated_initializer_list production consumes them, including
+   between positional values following the first designator. *)
+and pr_init_items ~fail_on_error ~followed items =
+  let rec starts_designated n =
+    match getlab n with
+    | DesignatedInitializerClause -> true
+    | PpIfSection _ -> Array.exists starts_designated n#initial_children
+    | PpIfGroup _ | PpElifGroup _ | PpElseGroup _ ->
+        let a = n#initial_children in
+        Array.length a > 1 && starts_designated a.(1)
+    | _ -> false
+  in
+  let count = Array.length items in
+  let designated = count > 0 && starts_designated items.(0) in
+  let line n =
+    (* A comma attached to a directive belongs on the following line. *)
+    force_newline();
+    pr_node ~fail_on_error ~omit_comma:true n;
+    force_newline();
+    if
+      n#data#get_suffix = "," &&
+      (match getlab n with
+      | PpIfSection _ -> not (branches_have_comma n#initial_children)
+      | _ -> true)
+    then
+      pr_string ","
+  in
+  Array.iteri
+    (fun i item ->
+      let more = i+1 < count || followed in
+      match getlab item with
+      | PpIfSection _ when starts_designated item -> begin
+          (* Keep separators inside the active branches. *)
+          Array.iter
+            (fun group ->
+              let a = group#initial_children in
+              if L.is_pp_group (getlab group) && Array.length a > 0 then begin
+                line a.(0);
+                pr_init_items ~fail_on_error ~followed:more (Array.sub a 1 (Array.length a - 1))
+              end
+              else
+                line group
+            ) item#initial_children
+      end
+      | lab when L.is_pp_directive lab -> line item
+      | _ ->
+          if i > 0 then pad1();
+          pr_node ~fail_on_error item;
+          if
+            designated && more && not (String.ends_with ~suffix:"," item#data#get_suffix)
+          then
+            pr_string ","
+  ) items
 
 let unparse ?(no_boxing=false) ?(no_header=false) ?(fail_on_error=true) t =
   let prev_boxing_flag = pb#boxing_flag in
