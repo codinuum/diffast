@@ -281,7 +281,6 @@ let of_file (options : #Parser_options.c) parser_name file doc =
   (Xlist.to_string
   (fun (n, v) -> sprintf "%s='%s'" n v)"; " xnode#attr_list)];
  *)
-    let bindings, attrs = List.partition B.is_binding xnode#raw_attr_list in
     let hints, attrs =
       List.partition
         (fun ((uri, local), _) -> uri = Astml.ast_ns && is_hint local)
