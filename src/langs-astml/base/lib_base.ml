@@ -29,6 +29,8 @@ module Cache = Diffast_core.Cache
 
 open Common
 
+module B = Astml_bindings
+
 let sprintf = Printf.sprintf
 
 let comp_ext_list = Astml.comp_ext_list
@@ -162,7 +164,13 @@ let build_tree options file =
   in
 
   [%debug_log "building tree..."];
-  let tree = Tree.of_file options parser_name file doc in
+  (*let tree = Tree.of_file options parser_name file doc in*)
+  let tree =
+    try
+      Tree.of_file options parser_name file doc
+    with
+    | B.Invalid msg -> raise (Lang_base.Parse_error ("[ASTML]", msg))
+  in
   [%debug_log "done."];
 
   tree#set_parser_name parser_name;
@@ -174,7 +182,8 @@ let build_tree options file =
 
 
 type astml_header =
-    { h_parser        : string;
+    { h_version       : B.version;
+      h_parser        : string;
       h_source        : string;
       h_source_digest : string;
     }
@@ -211,6 +220,7 @@ let get_header astml =
     | value -> value
   in
   let h = {
+    h_version = B.version astml root;
     h_parser = required Label.parser_attr_name_;
     h_source = required Label.source_attr_name_;
     h_source_digest = required Label.source_digest_attr_name_;
@@ -261,8 +271,84 @@ let get_header astml =
 
 
 module T         = Sourcecode.Tree (Label)
-module FactCCX   = Fact.CCX (Label)
+(*module FactCCX   = Fact.CCX (Label)*)
 
+
+(* A legacy key contains only source_digest. If a file is edited to add
+   reserved attributes without a version, an older successful cache entry
+   must not mask the error. This byte filter is only a fast negative test.
+   The XML reader checks expanded names (also on false positives). *)
+
+module Xchannel = Diffast_misc.Xchannel
+
+let with_chunks path consume =
+  let comp = Diffast_misc.Compression.from_filename path in
+  In_channel.with_open_bin path
+    (fun ic ->
+      let ch = new Xchannel.in_channel ~comp (Xchannel.Source.of_channel ic) in
+      Fun.protect ~finally:(fun () -> ch#close)
+        (fun () ->
+          let buf = Bytes.create 65536 in
+          let rec loop () =
+            match ch#input_channel#input buf 0 (Bytes.length buf) with
+            | 0 -> ()
+            | exception End_of_file -> ()
+            | n -> consume buf n; loop ()
+          in loop ()
+        )
+    )
+
+let reserved = "version" :: "binding_version" :: B.names
+let suspect = Str.regexp (":\\(" ^ String.concat "\\|" reserved ^ "\\)[ =\t\r\n]")
+let overlap = 1 + List.fold_left (fun n k -> max n (String.length k)) 0 reserved
+
+let check_legacy path =
+  let exception Check in
+  let tail = ref "" in
+  try
+    with_chunks path
+      (fun buf n ->
+        let s = !tail ^ Bytes.sub_string buf 0 n in
+        let len = String.length s in
+        (* NUL also catches UTF-16 encoded XML. *)
+        if String.contains s '\000' then raise Check;
+        match Str.search_forward suspect s 0 with
+        | _ -> raise Check
+        | exception Not_found ->
+            let k = min overlap len in
+            tail := String.sub s (len-k) k
+      )
+  with Check ->
+    let ns = new XML.ns_manager in
+    setup_ns_mgr ns;
+    let doc = XML.parse_file ~ns ~strict:true path in
+    B.validate path B.Legacy doc
+
+let v1_key path parser =
+  let hash = Xhash._algo_to_hash Xhash.SHA256 in
+  let conf = Label.get_conf parser in
+  let field s = hash#add_string s; hash#add_char '\000' in
+  field "diffast/astml/1/bindings-1";
+  field conf#cache_signature;
+  (* The language hook receives a file, not the CLI's options object.
+     Include the invocation conservatively, except cache controls. *)
+  let rec options = function
+    | [] -> ()
+    | "-cache" :: _ :: rest -> options rest
+    | ("-getcache" | "-clearcache" | "-usecache" | "-verbose") :: rest -> options rest
+    | arg :: rest ->
+        (* A .ast and its .ast.gz counterpart can share the same key. *)
+        field
+          (if Filename.check_suffix arg ".ast.gz" then
+            Filename.chop_suffix arg ".gz"
+          else
+            arg);
+        options rest
+  in
+  options (Array.to_list Sys.argv);
+  field "";
+  with_chunks path (fun buf n -> hash#add_substring buf 0 n);
+  Xhash.to_hex hash#result
 
 let file_digest_hex file =
   let ccs_mode = file#get_extension = Astml.ccs_ext in
@@ -273,8 +359,12 @@ let file_digest_hex file =
     else
       try
         let h = get_header decompressed in
-        decode_digest h.h_source_digest
+        (*decode_digest h.h_source_digest*)
+        match h.h_version with
+        | B.Legacy -> check_legacy decompressed; decode_digest h.h_source_digest
+        | B.V1 -> v1_key decompressed h.h_parser
       with
+      | B.Invalid msg -> raise (Lang_base.Parse_error ("[ASTML]", msg))
       | Header_not_found | Not_found -> Xprint.failure "\"%s\": malformed ASTML file" file#path
   in
 

@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -1501,7 +1501,14 @@ class ['node_t, 'tree_t] c
             Not_found -> ()
         end
         else if B.is_def b then begin
-          match Stack.top_opt stack with
+          let owner =
+            if nd#data#has_explicit_scopes then
+              try Some (get_scope_node nd) with Not_found -> None
+            else
+              Stack.top_opt stack
+          in
+          match owner with
+          (*match Stack.top_opt stack with*)
           | Some scope -> begin
               [%debug_log "%a -> %a" nps scope nups nd];
               self#def_tbl_add def_tbl scope nd
@@ -3416,18 +3423,20 @@ class ['node_t, 'tree_t] c
     self#has_matched_subtree nmapping nd1 nd2 ~excluded:[_nd1] nd1
 
   method get_scope1 n =
-    get_p_ancestor
+    get_scope_node ~accept:self#has_def1 n
+    (*get_p_ancestor
       (fun x ->
         x#data#is_scope_creating &&
         self#has_def1 x
-      ) n
+      ) n*)
 
   method get_scope2 n =
-    get_p_ancestor
+    get_scope_node ~accept:self#has_def2 n
+    (*get_p_ancestor
       (fun x ->
         x#data#is_scope_creating &&
         self#has_def2 x
-      ) n
+      ) n*)
 
   method check_bindings nmapping n1 n2 =
     [%debug_log "n1=%a" nps n1];

@@ -28,37 +28,97 @@ module Tree = Sourcecode.Tree (Label)
 open Tree
 
 
-let comment_tag = "Comment"
-let ignored_tag = "Ignored"
+(*let comment_tag = "Comment"
+let ignored_tag = "Ignored"*)
+
+module Binding = Diffast_misc.Binding
+
+module B = Astml_bindings
+module P = Projection
+
+class syntax_tree options root whole format_version keep = object
+  inherit c options root whole as super
+  method! private get_attrs =
+    match format_version with
+    | B.Legacy -> super#get_attrs
+    | B.V1 -> super#get_attrs ^ " " ^ Astml.add_default_prefix "version" ^ "='1'"
+
+  method! dump_astml ?comp path =
+    if whole then
+      super#dump_astml ?comp path
+    else
+      let saved = !keep in
+      Fun.protect ~finally:(fun () -> keep := saved)
+        (fun () -> keep := false; super#dump_astml ?comp path)
+end
+
+class document options root format_version state keep = object (self)
+  inherit syntax_tree options root true format_version keep as super
+  method! imported_info =
+    if not (state.P.defs || state.P.scopes) then
+      None
+    else
+      let restrict ~bindings ~scopes =
+        if state.P.defs && not bindings then begin
+          state.P.defs <- false;
+          self#scan_whole_initial (fun n -> n#data#set_binding Binding.NoBinding);
+          Hashtbl.clear bid_tbl;
+          Hashtbl.clear def_bid_tbl
+        end;
+        if not scopes then state.P.scopes <- false
+      in
+      Some { Spec.has_defs=state.P.defs; has_scopes=state.P.scopes; restrict }
+
+  (* Views reuse nodes, while copies receive fresh syntax-only nodes. Both
+     retain the document version, never a partial set of serialized edges. *)
+  method! private create root whole =
+    if format_version = B.Legacy then
+      super#create root whole
+    else
+      let t = new syntax_tree options root whole format_version keep in
+      t#setup_initial_children;
+      t#set_parser_name self#parser_name;
+      t#set_source_path self#source_path;
+      t#set_source_digest self#source_digest;
+      (t :> c)
+ end
 
 [%%capture_path
-let conv_loc loc =
+let conv_loc ?(strict=false) loc =
+  let read fmt f =
+    if strict then
+      Scanf.sscanf loc (fmt ^^ "%!") f
+    else
+      Scanf.sscanf loc fmt f
+  in
   try
-    Scanf.sscanf loc "%d:%d(%d)-%d:%d(%d)"
+    read "%d:%d(%d)-%d:%d(%d)"
       (fun sl sc so el ec eo ->
         Loc.make so eo sl sc el ec
       )
   with _ -> try
-    Scanf.sscanf loc "%d(%d)-%d(%d)"
+    read "%d(%d)-%d(%d)"
       (fun sl so el eo ->
         Loc.make so eo sl (-1) el (-1)
       )
   with _ -> try
-    Scanf.sscanf loc "%d-%d"
+    read "%d-%d"
       (fun so eo ->
         Loc.make so eo (-1) (-1) (-1) (-1)
       )
   with _ -> try
-    Scanf.sscanf loc "%dL,%dC-%dC(%d-%d)"
+    read "%dL,%dC-%dC(%d-%d)"
       (fun sl sc ec so eo -> Loc.make so eo sl sc sl ec)
+
   with _ -> try
-    Scanf.sscanf loc "%dL(%d-%d)"
+    read "%dL(%d-%d)"
       (fun sl so eo -> Loc.make so eo sl (-1) sl (-1))
   with _ -> try
-    Scanf.sscanf loc "%dL,%dC-%dL,%dC(%d-%d)"
+    read "%dL,%dC-%dL,%dC(%d-%d)"
       (fun sl sc el ec so eo -> Loc.make so eo sl sc el ec)
+
   with _ -> try
-    Scanf.sscanf loc "%dL-%dL(%d-%d)"
+    read "%dL-%dL(%d-%d)"
       (fun sl el so eo -> Loc.make so eo sl (-1) el (-1))
 
   with
@@ -68,6 +128,60 @@ let conv_loc loc =
 ]
 
 
+
+(* Sourcecode.Tree compares _label by structural equality. Pass only the
+   ordinary label to its constructor, even for labels with identical names
+   but different arities. Delta serialization also uses the ordinary view. *)
+class annotated_data options original view keep wire state = object (self)
+  inherit node_data options ~annot:(if view == original then None else Some view) original as super
+
+  method! has_explicit_scopes = state.P.scopes
+
+  method! is_scope_creating =
+    if state.P.scopes then
+      List.mem_assoc (Astml.add_default_prefix "scope") wire
+    else
+      super#is_scope_creating
+
+  method! scope_node = if state.P.scopes then super#scope_node else raise Not_found
+
+  method! get_ident_use =
+    if lab == original && Binding.is_use self#binding then self#get_name else ""
+
+  method! _annotation =
+    if lab == original then
+      super#_annotation
+    else
+      Obj.repr null_annotation
+
+  method! get_nargs = get_nargs (if lab == original then view else lab)
+
+  method! get_nparams = get_nparams (if lab == original then view else lab)
+
+  method! is_string_literal = is_string_literal (if lab == original then view else lab)
+
+  method! is_int_literal = is_int_literal (if lab == original then view else lab)
+
+  method! is_real_literal = is_real_literal (if lab == original then view else lab)
+
+  method! is_literal = self#is_string_literal || self#is_int_literal || self#is_real_literal
+
+  method! to_elem_data =
+    if lab != original then
+      super#to_elem_data
+    else
+      let name, attrs, body = to_elem_data self#src_loc view in
+      name, (if !keep then wire @ attrs else attrs), body
+
+end
+
+let make_node options lab children hints keep bindings state =
+  match hints, bindings with
+  | [], [] when not state.P.scopes -> mknode options lab children
+  | _ ->
+      let view = if hints = [] then lab else with_hints lab hints in
+      let data = new annotated_data options lab view keep bindings state in
+      Otree.create_node2 options#uid_generator (data :> node_data) (Array.of_list children)
 
 let conv_attrs ast_ns attrs =
   List.filter_map
@@ -97,6 +211,11 @@ exception Ignore
 [%%capture_path
 let of_file (options : #Parser_options.c) parser_name file doc =
 
+  let version = B.version file#path doc in
+  let state = P.empty () and entries = ref [] in
+  let project = version = B.V1 && options#use_binding_info_flag in
+  B.validate ~on_scope:(fun () -> state.P.scopes <- project) file#path version doc;
+  let keep_bindings = ref true in
   let ignored_regions = ref [] in
 
   let ast_ns = (get_conf parser_name)#ast_ns in
@@ -132,7 +251,7 @@ let of_file (options : #Parser_options.c) parser_name file doc =
 
   [%debug_log "file=\"%s\" astns=\"%s\"" file#path ast_ns];
 
-  let rec scan_xnode ?(ast_ns="") xnode =
+  let rec scan_xnode ?(ast_ns="") ?(enclosing=None) xnode =
     if
       generic &&
       xnode#tag <> xnode#localname &&
@@ -140,29 +259,49 @@ let of_file (options : #Parser_options.c) parser_name file doc =
     then
       Xprint.failure "unexpected ASTML element %S for namespace %S" xnode#tag ast_ns;
 
-    if xnode#localname = comment_tag || xnode#localname = ignored_tag then begin
+    if B.ignored xnode#localname then begin
       let v = xnode#get_attr location_attr_name_ in
       let l = conv_loc v in
       ignored_regions := (l.Loc.start_offset, l.Loc.end_offset) :: !ignored_regions;
       raise Ignore
     end;
 
-    let children = scan_xnodes ~ast_ns xnode#children in
+    (*let children = scan_xnodes ~ast_ns (B.children version xnode) in*)
+    let bindings, attrs = List.partition B.is_binding xnode#raw_attr_list in
+    let fields = List.map (fun ((_, k),v) -> k,v) bindings in
+    let nested =
+      match List.assoc_opt "scope" fields with
+      | Some _ as s -> s
+      | None -> enclosing
+    in
+    let children = scan_xnodes ~ast_ns ~enclosing:nested (B.children version xnode) in
 (*
   [%debug_log "elem=%s attrs=[%s]"
   name
   (Xlist.to_string
   (fun (n, v) -> sprintf "%s='%s'" n v)"; " xnode#attr_list)];
  *)
+    let bindings, attrs = List.partition B.is_binding xnode#raw_attr_list in
+    let hints, attrs =
+      List.partition
+        (fun ((uri, local), _) -> uri = Astml.ast_ns && is_hint local)
+        attrs
+    in
+    let hints = List.map (fun ((_, k), v) -> Astml.add_default_prefix k, v) hints in
     let nd =
-      mknode options
+      make_node options
         { elem_name   = xnode#localname;
-          elem_attrs  = label_attrs xnode#raw_attr_list;
+          elem_attrs  = label_attrs attrs;
           elem_parser = parser_name;
           elem_ast_ns = ast_ns;
         }
-        children
+        children hints keep_bindings (B.wire_attrs bindings) state
     in
+    (* scan_xnodes folds right and builds children first. Prepending here
+       restores document order, including entries later lost to HugeArray. *)
+    if project && fields <> [] then
+      entries := {P.node=nd; attrs=fields; enclosing} :: !entries;
+
     let attr = xnode#get_attr in
 
     let is_initializer_list =
@@ -179,19 +318,22 @@ let of_file (options : #Parser_options.c) parser_name file doc =
         (List.length children) >= options#huge_array_threshold
       then
         let hash = (new c options nd false)#digest in
-        mknode options
+        (* Edges can cross the removed subtree in either direction. *)
+        let _ = keep_bindings := false in
+        make_node options
           { elem_name   = "HugeArray";
-            elem_attrs  = ("hash",Xhash.to_hex hash)::(label_attrs xnode#raw_attr_list);
+            elem_attrs  = ("hash",Xhash.to_hex hash)::(label_attrs attrs);
             elem_parser = parser_name;
             elem_ast_ns = ast_ns;
-          } []
+          } [] [] keep_bindings [] state
       else
         nd
     in
     begin
       try
         let v = attr location_attr_name_ in
-        let l = conv_loc v in
+        let strict = version = B.V1 && List.mem_assoc "def" fields in
+        let l = conv_loc ~strict v in
         nd#data#set_loc l
       with
         XML.Attr_not_found _ -> ()
@@ -221,22 +363,22 @@ let of_file (options : #Parser_options.c) parser_name file doc =
     nd
 
 
-  and scan_xnodes ?(ast_ns="") nodes =
+  and scan_xnodes ~ast_ns ~enclosing nodes =
     List.fold_right
-      (fun n l -> try (scan_xnode ~ast_ns n)::l with Ignore -> l) nodes []
+      (fun n l -> try (scan_xnode ~ast_ns ~enclosing n)::l with Ignore -> l) nodes []
   in
 
   let root = doc in
 
   let nd =
-    match root#children with
+    match B.children version root with
     | [xnode] -> scan_xnode ~ast_ns xnode
     | _ -> Xprint.failure "\"%s\": invalid ASTML" file#path
   in
 
   [%debug_log "got nodes"];
 
-  let tree = new c options nd true in
+  let tree = new document options nd version state keep_bindings in
 
   tree#set_ignored_regions !ignored_regions;
 
@@ -268,6 +410,13 @@ let of_file (options : #Parser_options.c) parser_name file doc =
   [%debug_log "tree built"];
 
   tree#collapse;
+
+  if project && !entries <> [] then begin
+    let d, u, s = P.project state tree !entries in
+    if d + u + s <> 0 then
+      Xprint.verbose options#verbose_flag
+        "ASTML %s: skipped %d definitions, %d references, %d scopes" file#path d u s
+  end;
 
   [%debug_log "tree collapsed"];
 

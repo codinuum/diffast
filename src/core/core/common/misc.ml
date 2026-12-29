@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -643,7 +643,16 @@ let get_siblings n =
       ) n#initial_parent#initial_children []
   with _ -> []
 
-let get_scope_node nd = get_p_ancestor (fun x -> x#data#is_scope_creating) nd
+(*let get_scope_node nd = get_p_ancestor (fun x -> x#data#is_scope_creating) nd*)
+let get_scope_node ?(accept=fun _ -> true) nd =
+  let eligible x = x#data#is_scope_creating && accept x in
+  if nd#data#has_explicit_scopes then
+    match nd#data#scope_node with
+    | owner when eligible owner -> owner
+    | owner -> get_p_ancestor eligible owner
+    | exception Not_found -> get_p_ancestor eligible nd
+  else
+    get_p_ancestor eligible nd
 
 [%%capture_path
 let is_scope_compatible nmapping n1 n2 =
@@ -674,9 +683,16 @@ let is_scope_compatible nmapping n1 n2 =
 let is_cross_scope nmapping n1 n2 =
   let b =
     try
-      let a1 = get_p_ancestor (fun x -> x#data#is_scope_creating) n1 in
+      (*let a1 = get_p_ancestor (fun x -> x#data#is_scope_creating) n1 in
       let a2 = get_p_ancestor (fun x -> x#data#is_scope_creating) n2 in
-      not (try nmapping#find a1 == a2 with _ -> false)
+      not (try nmapping#find a1 == a2 with _ -> false)*)
+      let a1 = get_scope_node n1 in
+      let a2 = get_scope_node n2 in
+      if n1#data#has_explicit_scopes || n2#data#has_explicit_scopes then
+        n1#data#has_explicit_scopes && n2#data#has_explicit_scopes &&
+        (try nmapping#find a1 != a2 with Not_found -> nmapping#inv_find a2 != a1)
+      else
+        not (try nmapping#find a1 == a2 with _ -> false)
     with
       _ -> false
   in

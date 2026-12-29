@@ -94,7 +94,7 @@ module type T = sig
   val get_elem : t -> string
   val get_operator : t -> string
 
-  module CCX : sig
+  (*module CCX : sig
     val is_translation_unit : t -> bool
     val is_pp_stmt : t -> bool
     val is_fun_def : t -> bool
@@ -102,7 +102,7 @@ module type T = sig
     val is_stmt    : t -> bool
     val is_if_stmt : t -> bool
     val is_expr    : t -> bool
-  end
+  end*)
 
 end
 
@@ -127,7 +127,48 @@ type t =
       mutable elem_ast_ns : string;
     }
 
-type annotation = string option
+(* Metadata is stored on the node, never in the structural comparison key.
+   Only the analysis view returned by getlab contains the reserved attributes.
+   The reader resolves these by namespace URI, independent of the XML prefix. *)
+type annotation = t option
+
+let literal_kind_attr = Astml.add_default_prefix "literal_kind"
+
+let nparams_attr = Astml.add_default_prefix "nparams"
+
+let nargs_attr = Astml.add_default_prefix "nargs"
+
+let is_hint = function "literal_kind" | "nparams" | "nargs" -> true | _ -> false
+
+let is_hint_attr k =
+  k = literal_kind_attr || k = nparams_attr || k = nargs_attr
+
+let rec ordinary_attrs = function
+  | (k, _)::rest when is_hint_attr k -> ordinary_attrs rest
+  | attrs -> attrs
+
+let count k v =
+  if
+    v = "" || not (String.for_all (function '0'..'9' -> true | _ -> false) v)
+  then
+    Xprint.failure "invalid ASTML %s=%S (expected a non-negative count)" k v;
+  match int_of_string_opt v with
+  | Some i -> i
+  | None -> Xprint.failure "ASTML %s out of range: %S" k v
+
+let validate_hint (k, v) =
+  if k = literal_kind_attr then begin
+    match v with
+    | "int" | "real" | "string" -> ()
+    | _ -> Xprint.failure "invalid ASTML %s=%S" k v
+  end
+  else
+    ignore (count k v)
+
+let with_hints lab hints =
+  List.iter validate_hint hints;
+  { lab with elem_attrs=hints @ lab.elem_attrs }
+
 
 let remove_prefix s =
   try
@@ -147,7 +188,7 @@ let null_annotation = None
 
 let annotation_to_string = function
   | None -> "<none>"
-  | Some x -> x
+  | Some x -> String.concat " " (List.map attr_to_string x.elem_attrs)
 
 
 let is_attr_for_named a =
@@ -179,28 +220,39 @@ let is_attr_for_tid a =
   (remove_prefix a) = "tid"
 
 
-let is_string_literal { elem_name=name; elem_attrs=attrs; _ } =
+(*let is_string_literal { elem_name=name; elem_attrs=attrs; _ } =
   Xstring.endswith name "string" &&
   List.exists
     (fun (a, _) ->
       is_attr_for_string_literal a
-    ) attrs
+    ) attrs*)
 
-let is_int_literal (*lab*)_ = false (* not yet *)
+let literal_kind lab = List.assoc_opt literal_kind_attr lab.elem_attrs
+
+let is_string_literal lab =
+  match literal_kind lab with
+  | Some kind -> kind = "string"
+  | None ->
+      Xstring.endswith lab.elem_name "string" &&
+      List.exists (fun (a, _) -> is_attr_for_string_literal a) lab.elem_attrs
+
+let is_int_literal lab = literal_kind lab = Some "int"
+let is_real_literal lab = literal_kind lab = Some "real"
+
+(*let is_int_literal (*lab*)_ = false (* not yet *)
 let is_real_literal (*lab*)_ = false (* not yet *)
 let is_statement (*lab*)_ = false (* not yet *)
 let is_assignment (*lab*)_ = false (* not yet *)
 let is_block (*lab*)_ = false (* not yet *)
 let is_primary (*lab*)_ = false (* not yet *)
 let is_op (*lab*)_ = false (* not yet *)
-
-let is_scope_creating (*lab*)_ = false (* not yet *)
+let is_scope_creating (*lab*)_ = false (* not yet *)*)
 
 
 let to_string { elem_name=elem; elem_attrs=attrs; elem_parser=_; elem_ast_ns=_; } =
   let attrs_s =
     String.concat ""
-      (List.map (fun a -> " "^(attr_to_string a)) attrs)
+      (List.map (fun a -> " "^(attr_to_string a)) (ordinary_attrs attrs))
   in
   sprintf "%s%s" elem attrs_s
 
@@ -680,6 +732,7 @@ let encode_elem elem =
 *)
 
 let encode { elem_name=elem; elem_attrs=attrs; elem_parser=_; elem_ast_ns=ast_ns; } =
+  let attrs = ordinary_attrs attrs in
   match Hashtbl.find_opt token_tbl ast_ns with
   | Some tbl -> begin
       let e = token tbl elem in
@@ -726,13 +779,13 @@ let to_short_string ?(ignore_identifiers_flag=false) lab = (* to speed up compar
 let to_xml_string { elem_name=elem; elem_attrs=attrs; elem_parser=_; _ } =
   let attrs_s =
     String.concat ""
-      (List.map (fun a -> " "^(attr_to_xml_string a)) attrs)
+      (List.map (fun a -> " "^(attr_to_xml_string a)) (ordinary_attrs attrs))
   in
   sprintf "%s%s" elem attrs_s
 
 let to_tag ?(strip=false) lab =
   ignore strip;
-  lab.elem_name, lab.elem_attrs
+  lab.elem_name, ordinary_attrs lab.elem_attrs
 
 (* Markup has already decoded attribute values. XML.encode_string also
    applies OCaml string escaping, which would change UTF-8 during re-export. *)
@@ -757,7 +810,7 @@ let to_elem_data ?(strip=false) ?(afilt=fun _ -> true) loc lab = (* elem name * 
   let __attrs =
     List.filter_map
       (fun (k, v) -> if afilt k then Some (k, escape v) else None)
-      lab.elem_attrs
+      (if strip then ordinary_attrs lab.elem_attrs else lab.elem_attrs)
   in
   let _attrs =
     if strip then
@@ -788,6 +841,7 @@ let of_elem_data name attrs _ = (* not yet *)
 
 
 let anonymize_attrs attrs =
+  let attrs = ordinary_attrs attrs in
   List.filter
     (fun (a, _) ->
       let la = remove_prefix a in
@@ -813,7 +867,7 @@ let check_attrs attrs elem_attrs =
 	Not_found -> false
     ) attrs
 
-let conv_pat pat = "^"^pat^"$"
+(*let conv_pat pat = "^"^pat^"$"*)
 
 let is_compatible ?(weak=false) _ _ = ignore weak; false
 
@@ -834,9 +888,7 @@ let relabel_allowed (l1, l2) =
 
   let matches table =
     List.exists
-      (fun ((p1, attrs1), (p2, attrs2)) ->
-	let re1 = Str.regexp (conv_pat p1) in
-	let re2 = Str.regexp (conv_pat p2) in
+      (fun ((re1, attrs1), (re2, attrs2)) ->
 	Str.string_match re1 name1 0 &&
 	Str.string_match re2 name2 0 &&
 	check_attrs attrs1 elem_attrs1 &&
@@ -866,10 +918,31 @@ let move_disallowed _ = false
 let is_common _ = false
 
 [%%capture_path
-let anonymizex tag rules lab =
+let anonymizex rules lab =
   let rec scan = function
     | [] -> anonymize lab
-    | ((p1, attrs1), (p2, attrs2))::rest ->
+
+    | (re, template)::rest ->
+        let name = lab.elem_name in
+        if Str.string_match re name 0 then begin
+          let name' =
+            try
+              Str.replace_matched template name
+            with
+            | Failure msg ->
+                Xprint.failure "%s: cannot anonymize %S with template %S: %s"
+                  (make_conf_file_name lab.elem_parser) name template msg
+          in
+          [%debug_log "%s --> %s" name name'];
+
+          { lab with elem_name=name';
+            elem_attrs=anonymize_attrs lab.elem_attrs;
+          }
+        end
+        else
+          scan rest
+
+    (*| ((p1, attrs1), (p2, attrs2))::rest ->
 
 	if attrs1 <> [] || attrs2 <> [] then
 	  [%warn_log "attribues ignored in <%s>...</%s>" tag tag];
@@ -888,23 +961,28 @@ let anonymizex tag rules lab =
 	  }
 	end
 	else
-	  scan rest
+	  scan rest*)
   in
   scan rules
 ]
 
 let anonymize2 lab =
   let conf = get_conf lab.elem_parser in
-  anonymizex Conf.anonymize2_rules_tag conf#anonymize2_rules lab
+  anonymizex conf#anonymize2_rules lab
 
 let anonymize3 lab =
   let conf = get_conf lab.elem_parser in
-  anonymizex Conf.anonymize3_rules_tag conf#anonymize3_rules lab
+  anonymizex conf#anonymize3_rules lab
 
 
 let rec scan_cats lab = function
   | [] -> false
-  | (pat, attrs)::t ->
+
+  | (re, attrs)::rest ->
+      (Str.string_match re lab.elem_name 0 && check_attrs attrs lab.elem_attrs) ||
+      scan_cats lab rest
+
+  (*| (pat, attrs)::t ->
       let re = Str.regexp (conv_pat pat) in
       if
 	Str.string_match re lab.elem_name 0 &&
@@ -912,9 +990,23 @@ let rec scan_cats lab = function
       then
 	true
       else
-	scan_cats lab t
+	scan_cats lab t*)
 
 let is_hunk_boundary _ _ = false (* not yet *)
+
+(* Labels reconstructed by of_elem_data may have no parser.
+   Like a configuration without the corresponding section, they have no roles. *)
+let has_role rules lab =
+  lab.elem_parser <> "" && scan_cats lab (rules (get_conf lab.elem_parser))
+
+let is_statement = has_role (fun conf -> conf#statement_nodes)
+let is_block = has_role (fun conf -> conf#block_nodes)
+let is_op = has_role (fun conf -> conf#op_nodes)
+let is_assignment = has_role (fun conf -> conf#assignment_nodes)
+let is_scope_creating = has_role (fun conf -> conf#scope_creating_nodes)
+let is_parameter = has_role (fun conf -> conf#parameter_nodes)
+let is_primary = has_role (fun conf -> conf#primary_nodes)
+
 
 [%%capture_path
 let is_collapse_target options lab =
@@ -1025,7 +1117,11 @@ let get_operator { elem_attrs=attrs; _ } =
   in
   doit attrs
 
-let getlab nd = (Obj.obj nd#data#_label : t)
+(*let getlab nd = (Obj.obj nd#data#_label : t)*)
+let getlab nd =
+  match (Obj.obj nd#data#_annotation : annotation) with
+  | Some view -> view
+  | None -> (Obj.obj nd#data#_label : t)
 
 let cannot_be_keyroot nd =
   let lab = getlab nd in
@@ -1036,11 +1132,14 @@ let is_phantom (*lab*)_ = false (* not yet *)
 
 let is_special (*lab*)_ = false (* not yet *)
 
-let get_nparams _ = raise Not_found
-let get_nargs _ = raise Not_found
-let is_parameter _ = false (* not yet *)
+let get_nparams lab = count nparams_attr (find_attr nparams_attr lab.elem_attrs)
+let get_nargs lab = count nargs_attr (find_attr nargs_attr lab.elem_attrs)
 
-module CCX = struct
+(*let get_nparams _ = raise Not_found
+let get_nargs _ = raise Not_found
+let is_parameter _ = false (* not yet *)*)
+
+(*module CCX = struct
 
   let is_translation_unit lab =
     match get_elem lab with
@@ -1115,4 +1214,4 @@ module CCX = struct
       -> true
     | _ -> false
 
-end (* of module Label.CCX *)
+end (* of module Label.CCX *)*)

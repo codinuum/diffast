@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -98,6 +98,7 @@ class type lang_t =
     method node_pair_filter     : opts_t -> node_t -> node_t -> bool
     method elaborate_edits      : (opts_t -> (node_t, tree_t) cmp_t -> nmapping_t -> (node_t, tree_t) edits_t -> unit) option
     method has_elaborate_edits  : bool
+    method for_pair             : tree_t -> tree_t -> lang_t
     method make_tree_patcher    : opts_t -> tree_patcher
   end
 
@@ -113,6 +114,7 @@ class c
     ?(node_filter=(fun _ _ -> true))
     ?(node_pair_filter=(fun _ _ _ -> true))
     ?(elaborate_edits=None)
+    ?(prepare_pair=fun _ _ -> true)
     ?(make_tree_patcher=(new make_null_tree_patcher))
     name
     =
@@ -139,7 +141,15 @@ class c
     method make_tree_comparator = _make_tree_comparator
     method extract_change       = extract_change
     method node_pair_filter     = node_pair_filter
-    method elaborate_edits      = elaborate_edits
+    (*method elaborate_edits      = elaborate_edits*)
+    val edit_handler = elaborate_edits
+    method elaborate_edits = edit_handler
+    method for_pair t1 t2 =
+      (* Do not change the registered language when a pair lacks metadata. *)
+      if prepare_pair t1 t2 then
+        (self :> lang_t)
+      else
+        ({< edit_handler = None >} :> lang_t)
 
     method private make_tree_factory options =
       new tree_factory options (make_tree_builder options)
@@ -148,7 +158,7 @@ class c
       make_tree_patcher options (self#make_tree_factory options)
 
     method has_elaborate_edits =
-      match elaborate_edits with
+      match edit_handler with
       | Some _ -> true
       | None -> false
   end

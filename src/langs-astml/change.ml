@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -19,7 +19,7 @@ module Change_base = Diffast_core.Change_base
 module Triple = Diffast_core.Triple
 module Label = Astml_base.Label
 
-module CCX (L : Label.T) = struct
+(*module CCX (L : Label.T) = struct
 
   (*let sprintf = Printf.sprintf*)
 
@@ -108,4 +108,4 @@ let extract options tree1 tree2 uidmapping edits =
   res
 
 
-end (* of functor Astml.Change.CCX *)
+end (* of functor Astml.Change.CCX *)*)

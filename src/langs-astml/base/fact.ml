@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -21,7 +21,7 @@ module Fact_base = Diffast_core.Fact_base
 module Triple = Diffast_core.Triple
 module A = Diffast_core.Astml
 
-[%%capture_path
+(*[%%capture_path
 module CCX (L : Label.T) = struct
 
   module FB = Fact_base.F(L)
@@ -108,4 +108,4 @@ module CCX (L : Label.T) = struct
 
 
 end (* of functor Astml.Fact.CCX *)
-]
+]*)

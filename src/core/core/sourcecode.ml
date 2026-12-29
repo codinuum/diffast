@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -616,6 +616,8 @@ module Tree (L : Spec.LABEL_T) = struct
 
       method is_scope_creating = L.is_scope_creating lab
 
+      method has_explicit_scopes = false
+
       val mutable move_id = MID.unknown
       method set_mid mid = move_id <- mid
       method mid = move_id
@@ -784,6 +786,8 @@ module Tree (L : Spec.LABEL_T) = struct
       do_scan rt f
 
     method is_statement (nd : node_t) = nd#data#is_statement
+
+    method imported_info : Spec.imported_info option = None
 
     method extra_namespaces = ([] : (string * string) list)
 

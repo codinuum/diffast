@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -2038,6 +2038,7 @@ end;
         t
       in
 
+      let lang = lang#for_pair tree1 tree2 in
       let has_elaborate_edits = lang#has_elaborate_edits in
 
       begin

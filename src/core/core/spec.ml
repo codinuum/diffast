@@ -1,5 +1,5 @@
 (*
-   Copyright 2012-2025 Codinuum Software Lab <https://codinuum.com>
+   Copyright 2012-2026 Codinuum Software Lab <https://codinuum.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -81,6 +81,8 @@ class type node_data_t = object ('self)
 
   method is_scope_creating : bool
 
+  method has_explicit_scopes : bool
+
   method move_disallowed : bool
   method is_common       : bool
 
@@ -118,6 +120,13 @@ type node_t = node_data_t SB.node_t
 
 
 
+(* Optional document-local semantic layers. A comparator owns its two
+   freshly built trees and may restrict them to their common capabilities. *)
+type imported_info = {
+  has_defs : bool;
+  has_scopes : bool;
+  restrict : bindings:bool -> scopes:bool -> unit;
+}
 
 class type tree_t = object ('self)
   inherit [ node_t ] SB.tree_t_shared
@@ -150,6 +159,8 @@ class type tree_t = object ('self)
   method has_true_children        : node_t -> bool
   method set_false_nodes          : node_t Xset.t -> unit
   method is_false_node            : node_t -> bool
+
+  method imported_info            : imported_info option
 
   method set_source_info          : Storage.file -> unit
 
