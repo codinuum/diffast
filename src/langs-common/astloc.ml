@@ -382,15 +382,17 @@ let incr_n_lexpos n pos =
 let decr_n_lexpos n pos =
   let cnum = pos.Lexing.pos_cnum - n in
   if cnum < pos.Lexing.pos_bol then begin
-    [%debug_log "invalid argument: pos_cnum=%d pos_bol=%d n=%d"
-       pos.Lexing.pos_cnum pos.Lexing.pos_bol n];
-    invalid_arg "Astloc.decr_n_lexpos"
-  end;
-  mklexpos
-    ~fname:pos.Lexing.pos_fname
-    ~lnum:pos.Lexing.pos_lnum
-    ~bol:pos.Lexing.pos_bol
-    cnum
+    (*[%warn_log "invalid argument: pos_cnum=%d pos_bol=%d n=%d"
+       pos.Lexing.pos_cnum pos.Lexing.pos_bol n];*)
+    (*invalid_arg "Astloc.decr_n_lexpos"*)
+    pos
+  end
+  else
+    mklexpos
+      ~fname:pos.Lexing.pos_fname
+      ~lnum:pos.Lexing.pos_lnum
+      ~bol:pos.Lexing.pos_bol
+      cnum
 
 let incr_lexpos = incr_n_lexpos 1
 let decr_lexpos = decr_n_lexpos 1
